@@ -176,6 +176,8 @@ pub struct App {
     log_area: Cell<Option<Area>>,
     log_lines: Cell<usize>,
     log_scroll: Cell<usize>,
+    /// 失败页日志块用的原生只读编辑框。
+    log_box: RefCell<Option<crate::logbox::LogBox>>,
     /// 正开着菜单的按钮，以及上一个菜单刚关掉的时刻（点同一个按钮来关菜单时不要又打开）。
     menu: Cell<Option<Action>>,
     menu_closed: Cell<Option<(Action, Instant)>>,
@@ -303,6 +305,7 @@ pub fn run(paths: Paths, settings: Config, recovered: bool) -> windows::core::Re
             log_area: Cell::new(None),
             log_lines: Cell::new(0),
             log_scroll: Cell::new(0),
+            log_box: RefCell::default(),
             menu: Cell::new(None),
             menu_closed: Cell::new(None),
             menu_tab: Cell::new(0),
@@ -405,6 +408,11 @@ impl App {
         let (x, y) = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
         match message {
             WM_PAINT => buffered(self.window, |dc, part| self.draw(dc, part)),
+            WM_CTLCOLOREDIT => {
+                let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut std::ffi::c_void);
+                let child = HWND(lparam.0 as *mut std::ffi::c_void);
+                return self.log_box_colors(hdc, child).map(|brush| brush.0 as isize);
+            }
             WM_NCCALCSIZE if wparam.0 != 0 => return Some(self.frame(wparam, lparam)),
             WM_NCHITTEST => return Some(self.frame_hit(wparam, lparam)),
             WM_NCACTIVATE => {
@@ -459,6 +467,13 @@ impl App {
                 let _ = unsafe { SetWindowPos(self.window, None, area.left, area.top, width, height, SWP_NOZORDER | SWP_NOACTIVATE) };
             }
             WM_SETTINGCHANGE => {
+                // 系统显示语言变了（一般要重新登录才生效）。跟随系统时跟着换。
+                if self.config.borrow().language.is_none() {
+                    let lang = i18n::system();
+                    if i18n::current() != lang {
+                        self.apply_language(lang);
+                    }
+                }
                 self.apply_theme();
                 return None;
             }
@@ -759,7 +774,8 @@ impl App {
             pressed: self.pressed.get(),
             menu: self.menu.get(),
         };
-        let (mut buttons, mut moving, mut height, mut log_area, mut log_lines) = (Vec::new(), Vec::new(), 0.0, None, 0);
+        let (mut buttons, mut moving, mut height, mut log_area, mut log_lines, mut failure_log) =
+            (Vec::new(), Vec::new(), 0.0, None, 0, None);
         let result = kit.draw(dc, part, self.dpi.get(), |canvas| {
             let mut view = View::new(canvas, &scene);
             if scene.active == 0 {
@@ -768,7 +784,8 @@ impl App {
                 view.cover(page);
             }
             view.strip(page.right);
-            (buttons, moving, height, log_area, log_lines) = (view.buttons, view.moving, view.height, view.log_area, view.log_lines);
+            (buttons, moving, height, log_area, log_lines, failure_log) =
+                (view.buttons, view.moving, view.height, view.log_area, view.log_lines, view.failure_log.take());
         });
         self.buttons.replace(buttons);
         self.moving.replace(moving);
@@ -777,6 +794,7 @@ impl App {
             self.log_area.set(log_area);
             self.log_lines.set(log_lines);
         }
+        self.update_log_box(failure_log);
         self.pace_animation();
         if let Err(e) = result {
             harness::log!("绘制失败，重建绘图组件：{e}");
@@ -917,6 +935,9 @@ impl App {
             Action::TabInBrowser(id) => self.tab_in_browser(id),
             Action::RefreshAccount => self.account.send(account::Command::Refresh { force: true }),
             Action::ChangeWorkspace => self.change_workspace(),
+            Action::Language => self.show_lang_menu(),
+            Action::CopyLog => self.copy_log(),
+            Action::OpenLogFolder => self.open_log_folder(),
             Action::SignIn => self.sign_in(),
             Action::Pill => self.pill_clicked(),
             Action::OpenMenu | Action::MoreMenu => self.toggle_menu(action),
@@ -1099,13 +1120,6 @@ impl App {
         }
         items.push(Item::Line);
         items.push(Item::Entry(Entry {
-            id: 6,
-            icon: Some(icon::GLOBE),
-            label: t!("语言").into(),
-            hint: i18n::current().name().into(),
-            ..Default::default()
-        }));
-        items.push(Item::Entry(Entry {
             id: 7,
             icon: Some(icon::FOLDER),
             label: t!("更改工作区…").into(),
@@ -1117,36 +1131,40 @@ impl App {
         popup::Menu { header: None, items, width: 320.0, row: 36.0 }
     }
 
-    /// “语言”子菜单：四种语言，当前的一种打勾。
+    /// “语言”子菜单：跟随系统，或者四种语言，当前的一种打勾。
     fn lang_menu(&self) -> popup::Menu {
         use popup::{Entry, Item};
         let now = i18n::current();
-        let mut items = Vec::new();
+        let follow = self.config.borrow().language.is_none();
+        let mut items = vec![Item::Entry(Entry {
+            id: 1,
+            icon: follow.then_some(icon::CHECK),
+            label: t!("跟随系统").into(),
+            hint: i18n::system().name().into(),
+            strong: follow,
+            ..Default::default()
+        })];
         for (index, lang) in Lang::ALL.iter().enumerate() {
+            let checked = !follow && *lang == now;
             items.push(Item::Entry(Entry {
-                id: index + 1,
-                icon: (*lang == now).then_some(icon::CHECK),
+                id: index + 2,
+                icon: checked.then_some(icon::CHECK),
                 label: lang.name().into(),
                 hint: lang.code().to_uppercase(),
-                strong: *lang == now,
+                strong: checked,
                 ..Default::default()
             }));
         }
-        popup::Menu { header: None, items, width: 220.0, row: 36.0 }
+        popup::Menu { header: None, items, width: 240.0, row: 36.0 }
     }
 
     fn show_lang_menu(&self) {
-        let (Some(kit), Some(anchor)) = (self.kit(), self.screen_rect(Action::MoreMenu)) else { return };
-        popup::close(Tag::MoreMenu);
-        popup::show(self.window, kit, self.theme.get(), Tag::LangMenu, popup::Content::Menu(self.lang_menu()), Place::Below(anchor));
+        let (Some(kit), Some(anchor)) = (self.kit(), self.screen_rect(Action::Language)) else { return };
+        popup::show(self.window, kit, self.theme.get(), Tag::LangMenu, popup::Content::Menu(self.lang_menu()), Place::Above(anchor));
     }
 
     /// 换界面语言：所有文字下次重画时按新语言走，绘图工具要重建（字体不同）。
     fn change_language(&self, lang: Lang) {
-        if i18n::current() == lang {
-            return;
-        }
-        i18n::set(lang);
         {
             let mut config = self.config.borrow_mut();
             config.language = Some(lang.code().to_string());
@@ -1154,6 +1172,30 @@ impl App {
                 harness::log!("设置存不下来：{e}");
             }
         }
+        self.apply_language(lang);
+        self.note(&t!("界面语言已改成{language}", language = lang.name()));
+    }
+
+    /// 跟随系统：清掉保存的语言，立刻用系统界面语言，下次启动也跟系统。
+    fn follow_system_language(&self) {
+        {
+            let mut config = self.config.borrow_mut();
+            config.language = None;
+            if let Err(e) = config::save(&self.paths, &config) {
+                harness::log!("设置存不下来：{e}");
+            }
+        }
+        let lang = i18n::system();
+        self.apply_language(lang);
+        self.note(&t!("界面语言跟随系统：{language}", language = lang.name()));
+    }
+
+    fn apply_language(&self, lang: Lang) {
+        if i18n::current() == lang {
+            self.redraw();
+            return;
+        }
+        i18n::set(lang);
         // 菜单和询问框里还是旧字，先关掉
         popup::close_all();
         self.menu.set(None);
@@ -1163,7 +1205,63 @@ impl App {
         self.link.send(Command::Lang(lang.code()));
         self.show_tray();
         self.redraw();
-        self.note(&t!("界面语言已改成{language}", language = lang.name()));
+    }
+
+    /// 失败页里的日志块交给原生编辑框；这一层负责摆放和主题颜色。
+    fn update_log_box(&self, log: Option<(Area, String)>) {
+        let mut slot = self.log_box.borrow_mut();
+        match log {
+            Some((area, text)) => {
+                let rect = self.pixels(area);
+                if slot.is_none() {
+                    *slot = crate::logbox::LogBox::new(self.window, self.instance);
+                }
+                if let Some(box_) = slot.as_mut() {
+                    box_.show(rect, &text, self.theme.get(), self.dpi.get());
+                }
+            }
+            None => {
+                if let Some(box_) = slot.as_mut() {
+                    box_.hide();
+                }
+            }
+        }
+    }
+
+    fn log_box_colors(
+        &self,
+        hdc: windows::Win32::Graphics::Gdi::HDC,
+        window: HWND,
+    ) -> Option<windows::Win32::Graphics::Gdi::HBRUSH> {
+        let slot = self.log_box.borrow();
+        let box_ = slot.as_ref()?;
+        (box_.window() == window).then(|| box_.colors(hdc))
+    }
+
+    /// 复制日志：失败页复制整段错误和最近的输出，正常页复制控制台日志。
+    fn copy_log(&self) {
+        let text = {
+            let state = self.state.borrow();
+            if state.error.is_empty() {
+                self.link.board().log.iter().cloned().collect::<Vec<_>>().join("\n")
+            } else {
+                state.error.clone()
+            }
+        };
+        if text.is_empty() {
+            return;
+        }
+        if shell::copy(self.window, &text) {
+            self.say(t!("日志已复制"));
+        } else {
+            self.say(t!("复制失败，剪贴板被其他程序占用"));
+        }
+    }
+
+    fn open_log_folder(&self) {
+        if !shell::open(&self.paths.logs.to_string_lossy()) {
+            self.say(t!("没能打开日志文件夹"));
+        }
     }
 
     /// 选一个文件夹当 AI 的工作区。改了要重启后端才生效。
@@ -1281,10 +1379,10 @@ impl App {
             (Tag::MoreMenu, 3) => self.perform(Action::OpenLogs),
             (Tag::MoreMenu, 4) => self.request(Confirm::Restart),
             (Tag::MoreMenu, 5) => self.request(Confirm::Update),
-            (Tag::MoreMenu, 6) => self.show_lang_menu(),
             (Tag::MoreMenu, 7) => self.change_workspace(),
             (Tag::MoreMenu, 9) => self.request(Confirm::Quit),
-            (Tag::LangMenu, n) if (1..=Lang::ALL.len()).contains(&n) => self.change_language(Lang::ALL[n - 1]),
+            (Tag::LangMenu, 1) => self.follow_system_language(),
+            (Tag::LangMenu, n) if (2..=Lang::ALL.len() + 1).contains(&n) => self.change_language(Lang::ALL[n - 2]),
             (Tag::TrayMenu, _) => self.tray_menu_chosen(id),
             (Tag::Alert, _) => self.alert_chosen(id),
             (Tag::Toast, 1) => {

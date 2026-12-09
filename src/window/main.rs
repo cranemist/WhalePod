@@ -13,6 +13,7 @@ mod dialog;
 mod keys;
 mod ledger;
 mod link;
+mod logbox;
 mod paint;
 mod popup;
 mod shell;

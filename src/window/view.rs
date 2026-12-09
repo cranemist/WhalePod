@@ -185,6 +185,8 @@ pub mod icon {
     pub const BOOK: &str = "M10 6.2C8.6 5 6.6 4.5 3.5 4.5v10c3.1 0 5.1.5 6.5 1.7c1.4-1.2 3.4-1.7 6.5-1.7v-10c-3.1 0-5.1.5-6.5 1.7zM10 6.2v10";
     /// 地球：其他网站。
     pub const GLOBE: &str = "M17 10a7 7 0 1 1-14 0a7 7 0 1 1 14 0zM3 10h14M10 3c1.9 1.9 2.9 4.4 2.9 7c0 2.6-1 5.1-2.9 7c-1.9-1.9-2.9-4.4-2.9-7c0-2.6 1-5.1 2.9-7z";
+    /// 两张纸：复制。
+    pub const COPY: &str = "M7.5 7.5V5.5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M5.5 7.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1z";
 }
 
 /// DeepSeek 的网页，在 APP 的标签里打开。
@@ -259,6 +261,12 @@ pub enum Action {
     SignIn,
     /// 换 AI 干活的工作区。
     ChangeWorkspace,
+    /// 控制台右下角的地球按钮，打开语言菜单。
+    Language,
+    /// 把日志复制到剪贴板。
+    CopyLog,
+    /// 打开日志所在的文件夹。
+    OpenLogFolder,
 }
 
 impl Action {
@@ -271,6 +279,9 @@ impl Action {
             Action::MoreMenu => t!("更多操作"),
             Action::Pill => t!("回到控制台"),
             Action::RefreshAccount => t!("重新查余额"),
+            Action::Language => t!("切换语言"),
+            Action::CopyLog => t!("复制日志"),
+            Action::OpenLogFolder => t!("日志文件夹"),
             _ => "",
         }
     }
@@ -456,11 +467,23 @@ pub struct View<'a> {
     /// 日志卡片的位置；滚轮在这里滚的是日志。
     pub log_area: Option<Area>,
     pub log_lines: usize,
+    /// 失败页里的日志块；交给原生的只读编辑框显示，能选中和滚动。
+    pub failure_log: Option<(Area, String)>,
 }
 
 impl<'a> View<'a> {
     pub fn new(canvas: &'a Canvas<'a>, scene: &'a Scene<'a>) -> View<'a> {
-        View { canvas, scene, buttons: Vec::new(), moving: Vec::new(), clip: None, height: 0.0, log_area: None, log_lines: 0 }
+        View {
+            canvas,
+            scene,
+            buttons: Vec::new(),
+            moving: Vec::new(),
+            clip: None,
+            height: 0.0,
+            log_area: None,
+            log_lines: 0,
+            failure_log: None,
+        }
     }
 
     pub fn state_of(&self, action: Action) -> (bool, bool) {

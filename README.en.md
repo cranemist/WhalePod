@@ -107,7 +107,12 @@ This default is deliberate: older versions used the program folder as the worksp
 
 ### Language
 
-**⋯ → Language** lists Simplified Chinese, English, Japanese and Korean, with a check mark on the current one. The default follows the system UI language; the choice is saved and restored on the next start. Switching rebuilds the UI fonts, and the console, menus, tray tooltip and guardian logs follow.
+The globe button at the bottom-right of the console opens the language list: **Follow system**, Simplified Chinese, English, Japanese, Korean.
+
+- Follow system by default: a Chinese, Japanese or Korean system UI uses that language; any other system language uses English.
+- Missing translations fall back to English line by line; nothing is left blank.
+- You can also pin a language; the choice is saved for the next start. Choosing “Follow system” clears the saved language.
+- Switching rebuilds the UI fonts; the console, menus, tray tooltip and guardian logs follow.
 
 ### DeepSeek balance
 

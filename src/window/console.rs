@@ -14,12 +14,34 @@ impl View<'_> {
     pub fn console(&mut self, a: Area) {
         let s = self.scene;
         self.canvas.fill(a, s.theme.page);
+        // 底部留一条状态栏放语言按钮，不挡控制台内容
+        let bar = area(a.left, (a.bottom - 34.0).max(a.top), a.right, a.bottom);
+        let body = area(a.left, a.top, a.right, bar.top);
         match s.state.phase {
-            Phase::Ready => self.dashboard(a),
-            Phase::Failed => self.failure(a),
-            Phase::Updating => self.installing(a),
-            _ => self.starting(a),
+            Phase::Ready => self.dashboard(body),
+            Phase::Failed => self.failure(body),
+            Phase::Updating => self.installing(body),
+            _ => self.starting(body),
         }
+        self.language_bar(bar);
+    }
+
+    /// 控制台底栏右侧的地球按钮：任何页面都能点，直接弹出四种语言。
+    fn language_bar(&mut self, bar: Area) {
+        let (c, t) = (self.canvas, self.scene.theme);
+        if bar.bottom <= bar.top {
+            return;
+        }
+        c.line(bar.left, bar.top, bar.right, bar.top, t.line, 1.0);
+        let size = 28.0;
+        let spot = area(bar.right - size - 12.0, bar.top + 3.0, bar.right - 12.0, bar.top + 3.0 + size);
+        let (hover, pressed) = self.state_of(Action::Language);
+        c.round(spot, 8.0, t.card);
+        if let Some(layer) = t.overlay(hover, pressed) {
+            c.round(spot, 8.0, layer);
+        }
+        c.icon(icon::GLOBE, inset(spot, 7.0, 7.0), t.text, 1.6);
+        self.add(Action::Language, spot);
     }
 
     /// 网页标签里，网页没盖住时显示的内容。
@@ -487,7 +509,11 @@ impl View<'_> {
         c.outline(card, 10.0, t.line, 1.0);
         c.text(t!("后端日志"), area(left + 16.0, y + 10.0, right - 16.0, y + 38.0), Font::Section, t.text, Align::Left);
         let mut x = right - 12.0;
-        for (action, label, path) in [(Action::Restart, t!("重启后端"), icon::RESTART), (Action::OpenLogs, t!("日志文件夹"), icon::FOLDER)] {
+        for (action, label, path) in [
+            (Action::CopyLog, t!("复制"), icon::COPY),
+            (Action::OpenLogFolder, t!("日志文件夹"), icon::FOLDER),
+            (Action::Restart, t!("重启后端"), icon::RESTART),
+        ] {
             let width = 8.0 + 14.0 + 6.0 + c.kit.width(label, Font::Small) + 8.0;
             self.button(action, area(x - width, y + 10.0, x, y + 38.0), label, Some(path), Look::Ghost, Font::Small);
             x -= width + 4.0;
@@ -701,6 +727,8 @@ impl View<'_> {
         if state.conflict {
             items.push((Action::AnotherBackend, t!("另开一个后端")));
         }
+        items.push((Action::OpenLogFolder, t!("日志文件夹")));
+        items.push((Action::CopyLog, t!("复制日志")));
         items.push((Action::OpenLogs, t!("打开日志文件")));
         let headline = if state.conflict { t!("已经有一个 DSH 在运行") } else { t!("后端没有启动起来") };
         self.problem(a, headline, &state.error, state.conflict, &items);
@@ -742,6 +770,8 @@ impl View<'_> {
             let block = area(left, y, left + width, y + output_height);
             c.round(block, 10.0, t.card);
             c.paragraph(output, inset(block, 14.0, 11.0), Font::Mono, t.dim);
+            // 日志块换成原生只读编辑框，能选中、复制、滚动；下面这层文字是它打不开时的后备
+            self.failure_log = Some((inset(block, 14.0, 11.0), output.to_string()));
             y += output_height;
         }
         y += 24.0;

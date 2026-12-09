@@ -116,6 +116,8 @@ pub enum Content {
 pub enum Place {
     /// 屏幕上这个矩形的下方，右边对齐。
     Below(RECT),
+    /// 屏幕上这个矩形的上方，右边对齐。
+    Above(RECT),
     /// 鼠标处，往左上弹（托盘）。
     Cursor,
     /// 屏幕上这一点（右键按下的地方），往右下弹。
@@ -342,6 +344,10 @@ impl Popup {
                 Place::Below(r) => {
                     anchor = POINT { x: r.right, y: r.bottom };
                     (r.right - width, r.bottom + self.px(6.0))
+                }
+                Place::Above(r) => {
+                    anchor = POINT { x: r.right, y: r.top };
+                    (r.right - width, r.top - height - self.px(6.0))
                 }
                 Place::Cursor => (anchor.x - width, anchor.y - height),
                 Place::At(point) => {

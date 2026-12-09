@@ -57,10 +57,15 @@ pub fn set(lang: Lang) {
 
 /// 系统界面语言：中日韩各用各的，其余一律英文。
 pub fn system() -> Lang {
+    from_system(unsafe { GetUserDefaultUILanguage() })
+}
+
+/// 把 Windows 的 LANGID 映射到我们有的四种语言；没有对应语言包的一律英文。
+fn from_system(id: u16) -> Lang {
     const CHINESE: u16 = 0x04;
     const JAPANESE: u16 = 0x11;
     const KOREAN: u16 = 0x12;
-    match unsafe { GetUserDefaultUILanguage() } & 0x3ff {
+    match id & 0x3ff {
         CHINESE => Lang::Zh,
         JAPANESE => Lang::Ja,
         KOREAN => Lang::Ko,
@@ -227,6 +232,18 @@ mod tests {
         assert_eq!(Lang::parse("EN"), Some(Lang::En));
         assert_eq!(Lang::parse("ja_JP"), Some(Lang::Ja));
         assert_eq!(Lang::parse("fr"), None);
+    }
+
+    /// 跟随系统时：中日韩用各自的语言，其余语言一律英文。
+    #[test]
+    fn unsupported_system_languages_fall_back_to_english() {
+        assert_eq!(from_system(0x0804), Lang::Zh);
+        assert_eq!(from_system(0x0411), Lang::Ja);
+        assert_eq!(from_system(0x0412), Lang::Ko);
+        assert_eq!(from_system(0x0409), Lang::En);
+        assert_eq!(from_system(0x040c), Lang::En);
+        assert_eq!(from_system(0x0419), Lang::En);
+        assert_eq!(from_system(0x0407), Lang::En);
     }
 
     /// 每种语言的译文都要能解析，占位符和原文一一对应，不能多也不能少。
