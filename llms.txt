@@ -1,0 +1,39 @@
+# WhalePod（鲸舱）
+
+WhalePod is a Windows desktop client and GUI shell for DeepSeek Harness (DSH), DeepSeek's coding AI. It is written in Rust with Win32, Direct2D and WebView2. The interface is available in Simplified Chinese, English, Japanese and Korean.
+
+Repository: https://github.com/jsz20081010-arch/WhalePod
+
+## What it does
+
+DSH is installed with `npm install -g @deepseek-ai/dsh` and normally runs as `dsh --profile web` behind a browser. WhalePod puts that web UI into a desktop window with browser-style tabs, and adds a native console that shows backend state, running tasks, pending approval requests, DSH and Node versions, memory usage, logs, and the DeepSeek API balance. A tray icon and a background guardian keep the backend alive when the window is closed, killed, or hidden.
+
+The shell does not modify DSH and does not grant it more permissions. The AI runs in the same DSH backend with the same sandbox and approval rules as upstream DSH.
+
+## Install and run
+
+Requirements: Windows 10/11 x64, Microsoft Edge WebView2 Runtime, Node.js 24.9 or later, and DSH installed globally.
+
+- Installer: `WhalePod-<version>-setup.exe`. Installs per user to `%LOCALAPPDATA%\Programs\WhalePod`, no administrator rights, optional desktop and Start menu shortcuts.
+- Portable: `WhalePod-<version>-win-x64.zip`; extract and run `WhalePod\WhalePod.exe`. Keep `core\dsh-guard.exe` next to it.
+
+On first run the shell locates Node.js and DSH and starts the backend on port 3080 (or the next free port). Settings live in `%LOCALAPPDATA%\WhalePod\config.json`; logs, web data and the balance ledger are in the same folder. `DSH_HARNESS_DATA` can point at an isolated data folder.
+
+## Configuration
+
+`config.json` fields: `port` (0 = auto), `nodePath`, `dshInstallDir`, `workspace` (default `%USERPROFILE%\WhalePod-workspace`), `startupTimeoutSeconds` (30-900), `checkUpdates`, and `language` (`zh`, `en`, `ja`, `ko`; empty follows the system).
+
+The workspace is deliberately separate from the program folder so the AI cannot modify the shell's own files. It can be changed from the ⋯ menu; the backend restarts to apply it.
+
+## Security model
+
+- The AI runs in the DSH backend, not inside the shell's UI process; sandbox and approval behaviour match upstream DSH.
+- There is no bridge between DSH/DeepSeek web pages and the native console.
+- Creator-mode plugins live in `~/.dsh` and only affect the DSH web UI.
+- On Windows the DSH sandbox does not restrict reading files or managing processes, and “full access” approval disables the sandbox, same as upstream.
+
+## License and credits
+
+MIT License. Copyright (c) 2026 Claude & John Lewis. Developed by Claude and John Lewis.
+
+Unofficial project, not affiliated with DeepSeek. DeepSeek and DeepSeek Harness are trademarks of their respective owners.

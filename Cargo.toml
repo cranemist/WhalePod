@@ -1,0 +1,80 @@
+[package]
+name = "whalepod"
+version = "2.3.0"
+edition = "2021"
+publish = false
+authors = ["Claude", "John Lewis"]
+description = "WhalePod（鲸舱）：DeepSeek Harness 的 Windows 桌面外壳，浏览器式标签页、托盘、后台守护"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/jsz20081010-arch/WhalePod"
+homepage = "https://github.com/jsz20081010-arch/WhalePod"
+keywords = ["deepseek", "dsh", "desktop", "webview2", "coding-agent"]
+categories = ["gui"]
+
+[lib]
+name = "harness"
+path = "src/lib.rs"
+
+# 用户点击的主程序；build.ps1 会把它复制成 “WhalePod.exe”
+[[bin]]
+name = "harness-window"
+path = "src/window/main.rs"
+
+# 看管 DSH 后端的后台程序，放在 core\ 目录
+[[bin]]
+name = "dsh-guard"
+path = "src/guard/main.rs"
+
+# 安装程序；release.ps1 会把两个程序嵌进去
+[[bin]]
+name = "whalepod-setup"
+path = "src/setup/main.rs"
+
+[dependencies]
+serde_json = { version = "1", default-features = false, features = ["std"] }
+webview2-com = "=0.38.2"
+windows-core = "=0.61.2"
+windows-numerics = "0.2"
+windows = { version = "=0.61.3", features = [
+  "Win32_Foundation",
+  "Foundation_Numerics",
+  "Win32_Graphics_Direct2D",
+  "Win32_Graphics_Direct2D_Common",
+  "Win32_Graphics_DirectWrite",
+  "Win32_Globalization",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Gdi",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_Networking_WinSock",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_DataExchange",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Environment",
+  "Win32_System_IO",
+  "Win32_System_JobObjects",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Pipes",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Registry",
+  "Win32_System_RemoteDesktop",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Controls",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
