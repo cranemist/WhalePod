@@ -45,7 +45,7 @@ The shell does not modify DSH and does not give it extra permissions. The AI sti
 
 ### Installer (recommended)
 
-1. Download `WhalePod-<version>-setup.exe` from [Releases](https://github.com/jsz20081010-arch/WhalePod/releases).
+1. Download `WhalePod-<version>-setup.exe` from [Releases](https://github.com/cranemist/WhalePod/releases).
 2. Run it. It installs to `%LOCALAPPDATA%\Programs\WhalePod` by default; you can choose another folder and opt into a desktop shortcut, a Start menu entry, and launching after installation.
 3. It installs per user and does not require administrator rights. An uninstall entry is added under Settings → Apps.
 

@@ -211,6 +211,11 @@ impl Dialog {
         let title = HSTRING::from(harness::i18n::app_name());
         let window = CreateWindowExW(extra, &name, &title, WS_POPUP, x, y, width, height, owner, None, Some(instance), None)?;
         self.window.set(window);
+        if let Some(shade) = shade {
+            // 遮罩是工具窗口，系统会把它排到询问框上面，结果询问框被自己压住、看起来整片发灰。
+            // 显式把遮罩压到询问框下面。
+            let _ = SetWindowPos(shade, Some(window), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
         let corner = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(window, DWMWA_WINDOW_CORNER_PREFERENCE, (&corner as *const _ as *const i32).cast(), 4);
         if let Some(owner) = owner {

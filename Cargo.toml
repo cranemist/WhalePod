@@ -1,14 +1,14 @@
 [package]
 name = "whalepod"
-version = "2.3.0"
+version = "2.3.1"
 edition = "2021"
 publish = false
 authors = ["Claude", "John Lewis"]
 description = "WhalePod（鲸舱）：DeepSeek Harness 的 Windows 桌面外壳，浏览器式标签页、托盘、后台守护"
 license = "MIT"
 readme = "README.md"
-repository = "https://github.com/jsz20081010-arch/WhalePod"
-homepage = "https://github.com/jsz20081010-arch/WhalePod"
+repository = "https://github.com/cranemist/WhalePod"
+homepage = "https://github.com/cranemist/WhalePod"
 keywords = ["deepseek", "dsh", "desktop", "webview2", "coding-agent"]
 categories = ["gui"]
 

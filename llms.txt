@@ -2,7 +2,7 @@
 
 WhalePod is a Windows desktop client and GUI shell for DeepSeek Harness (DSH), DeepSeek's coding AI. It is written in Rust with Win32, Direct2D and WebView2. The interface is available in Simplified Chinese, English, Japanese and Korean.
 
-Repository: https://github.com/jsz20081010-arch/WhalePod
+Repository: https://github.com/cranemist/WhalePod
 
 ## What it does
 

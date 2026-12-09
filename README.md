@@ -45,7 +45,7 @@
 
 ### 安装程序（推荐）
 
-1. 从 [Releases](https://github.com/jsz20081010-arch/WhalePod/releases) 下载 `WhalePod-<版本>-setup.exe`。
+1. 从 [Releases](https://github.com/cranemist/WhalePod/releases) 下载 `WhalePod-<版本>-setup.exe`。
 2. 运行。默认装到 `%LOCALAPPDATA%\Programs\WhalePod`，可以改目录；可以选建桌面快捷方式、加到开始菜单、装完启动。
 3. 按用户安装，不需要管理员权限。装完会在“设置 → 应用”里出现卸载项。
 
