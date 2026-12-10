@@ -33,8 +33,35 @@ pub fn locate(config: &Config) -> Result<Runtime, String> {
     })
 }
 
+/// 还缺什么：先看 Node，再看 DSH。都有就返回 None。
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Missing {
+    Node,
+    Dsh,
+}
+
+pub fn missing(config: &Config) -> Option<Missing> {
+    if find_node(config).is_err() {
+        Some(Missing::Node)
+    } else if find_dsh(config).is_err() {
+        Some(Missing::Dsh)
+    } else {
+        None
+    }
+}
+
+/// 找到了 Node 就返回它的路径。
+pub fn node_path(config: &Config) -> Option<PathBuf> {
+    find_node(config).ok().map(|(path, _)| path)
+}
+
 fn path_dirs() -> Vec<PathBuf> {
     std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default()
+}
+
+/// 隔离测试用：忽略系统里已装的 Node/DSH，模拟一台干净电脑。
+fn skip_system() -> bool {
+    std::env::var_os("DSH_HARNESS_SKIP_SYSTEM").is_some()
 }
 
 fn env_path(name: &str) -> Option<PathBuf> {
@@ -49,9 +76,11 @@ fn unique(paths: Vec<PathBuf>) -> impl Iterator<Item = PathBuf> {
 fn find_node(config: &Config) -> Result<(PathBuf, String), String> {
     let mut candidates = Vec::new();
     candidates.extend(config.node_path.clone());
-    candidates.extend(env_path("DSH_NODE_EXECUTABLE"));
-    candidates.extend(env_path("ProgramFiles").map(|p| p.join("nodejs\\node.exe")));
-    candidates.extend(path_dirs().into_iter().map(|d| d.join("node.exe")));
+    if !skip_system() {
+        candidates.extend(env_path("DSH_NODE_EXECUTABLE"));
+        candidates.extend(env_path("ProgramFiles").map(|p| p.join("nodejs\\node.exe")));
+        candidates.extend(path_dirs().into_iter().map(|d| d.join("node.exe")));
+    }
 
     let mut too_old = None;
     for path in unique(candidates).filter(|p| p.is_file()) {
@@ -75,19 +104,31 @@ fn find_node(config: &Config) -> Result<(PathBuf, String), String> {
 fn find_dsh(config: &Config) -> Result<PathBuf, String> {
     const PACKAGE: &str = "node_modules\\@deepseek-ai\\dsh";
     let mut candidates = Vec::new();
-    for base in config.dsh_dir.iter().cloned().chain(env_path("DSH_INSTALL_DIR")) {
+    for base in config.dsh_dir.iter().cloned().chain(if skip_system() { None } else { env_path("DSH_INSTALL_DIR") }) {
         candidates.push(base.join(PACKAGE));
         candidates.push(base);
     }
-    candidates.extend(env_path("APPDATA").map(|p| p.join("npm").join(PACKAGE)));
-    candidates.extend(env_path("ProgramFiles").map(|p| p.join("nodejs").join(PACKAGE)));
-    candidates.extend(path_dirs().into_iter().map(|d| d.join(PACKAGE)));
+    if !skip_system() {
+        candidates.extend(env_path("APPDATA").map(|p| p.join("npm").join(PACKAGE)));
+        candidates.extend(env_path("ProgramFiles").map(|p| p.join("nodejs").join(PACKAGE)));
+        candidates.extend(path_dirs().into_iter().map(|d| d.join(PACKAGE)));
+    }
 
     unique(candidates)
-        .find(|dir| dir.join("lib\\bin.js").is_file() && dir.join("package.json").is_file())
+        .find(|dir| complete(dir))
         .ok_or_else(|| {
             t!("找不到 DSH（DeepSeek Harness）。\n请确认已执行 npm install -g @deepseek-ai/dsh，或在 config.json 里填写 dshInstallDir。").into()
         })
+}
+
+/// 入口和关键依赖都在才算装完。npm 中途被关掉时会留下“有入口、缺依赖”的半成品。
+fn complete(dir: &Path) -> bool {
+    if !dir.join("lib\\bin.js").is_file() || !dir.join("package.json").is_file() {
+        return false;
+    }
+    let nested = dir.join("node_modules\\@deepseek-ai\\cordis\\package.json");
+    let sibling = dir.parent().map(|parent| parent.join("cordis\\package.json").is_file()).unwrap_or(false);
+    nested.is_file() || sibling
 }
 
 fn package_version(dir: &Path) -> Option<String> {

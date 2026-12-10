@@ -15,6 +15,7 @@ macro_rules! t {
 pub mod api;
 pub mod config;
 pub mod i18n;
+pub mod install;
 pub mod ipc;
 pub mod locate;
 pub mod logfile;

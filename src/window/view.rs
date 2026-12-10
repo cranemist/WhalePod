@@ -267,6 +267,8 @@ pub enum Action {
     CopyLog,
     /// 打开日志所在的文件夹。
     OpenLogFolder,
+    /// 首次运行时自动安装 Node.js 和 DSH。
+    InstallRuntime,
 }
 
 impl Action {
@@ -282,6 +284,7 @@ impl Action {
             Action::Language => t!("切换语言"),
             Action::CopyLog => t!("复制日志"),
             Action::OpenLogFolder => t!("日志文件夹"),
+            Action::InstallRuntime => t!("自动安装运行环境"),
             _ => "",
         }
     }
@@ -411,6 +414,8 @@ pub struct Steps {
 pub struct Scene<'a> {
     pub theme: Theme,
     pub state: &'a Snapshot,
+    /// 缺运行环境时的安装界面。
+    pub setup: SetupLook,
     pub log: &'a VecDeque<String>,
     pub tabs: &'a [TabLook],
     /// 当前标签，0 是控制台。
@@ -445,6 +450,22 @@ impl Scene<'_> {
     pub fn since_update_ms(&self) -> u64 {
         self.state.received.map(|t| t.elapsed().as_millis() as u64).unwrap_or_default()
     }
+}
+
+/// 安装运行环境的界面状态。
+#[derive(Clone, Default)]
+pub struct SetupLook {
+    /// 真的缺 Node 或 DSH 时才显示安装页。
+    pub missing: bool,
+    /// Node.js 的状态，比如“已找到”“需要安装”。
+    pub node: String,
+    /// DeepSeek Harness 的状态。
+    pub dsh: String,
+    pub running: bool,
+    pub step: usize,
+    pub percent: f32,
+    pub message: String,
+    pub error: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

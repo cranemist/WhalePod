@@ -21,6 +21,10 @@ pub struct Config {
     pub check_updates: bool,
     /// 界面语言。空表示跟系统走。
     pub language: Option<String>,
+    /// Node.js 下载地址前缀。空表示官方 nodejs.org。
+    pub node_mirror: Option<String>,
+    /// npm 源。空表示 npm 官方源。
+    pub npm_registry: Option<String>,
 }
 
 impl Default for Config {
@@ -33,6 +37,8 @@ impl Default for Config {
             startup_timeout_secs: 180,
             check_updates: true,
             language: None,
+            node_mirror: None,
+            npm_registry: None,
         }
     }
 }
@@ -73,6 +79,8 @@ pub fn save(paths: &Paths, config: &Config) -> std::io::Result<()> {
     put_path(&mut value, "nodePath", config.node_path.as_deref());
     put_path(&mut value, "dshInstallDir", config.dsh_dir.as_deref());
     put_path(&mut value, "workspace", config.workspace.as_deref());
+    put_text(&mut value, "nodeMirror", config.node_mirror.as_deref());
+    put_text(&mut value, "npmRegistry", config.npm_registry.as_deref());
     match &config.language {
         Some(language) => value.insert("language".into(), json!(language)),
         None => value.remove("language"),
@@ -88,6 +96,17 @@ fn put_path(value: &mut Map<String, Value>, key: &str, path: Option<&Path>) {
     match path {
         Some(path) => {
             value.insert(key.into(), json!(path.to_string_lossy()));
+        }
+        None => {
+            value.remove(key);
+        }
+    }
+}
+
+fn put_text(value: &mut Map<String, Value>, key: &str, text: Option<&str>) {
+    match text {
+        Some(text) => {
+            value.insert(key.into(), json!(text));
         }
         None => {
             value.remove(key);
@@ -114,6 +133,8 @@ fn parse(text: &str) -> (Config, Option<String>) {
     config.dsh_dir = path_field(&value, "dshInstallDir");
     config.workspace = path_field(&value, "workspace");
     config.language = value["language"].as_str().map(str::to_string).filter(|text| !text.is_empty());
+    config.node_mirror = value["nodeMirror"].as_str().map(str::to_string).filter(|text| !text.is_empty());
+    config.npm_registry = value["npmRegistry"].as_str().map(str::to_string).filter(|text| !text.is_empty());
     (config, None)
 }
 

@@ -19,6 +19,7 @@ impl View<'_> {
         let body = area(a.left, a.top, a.right, bar.top);
         match s.state.phase {
             Phase::Ready => self.dashboard(body),
+            Phase::Failed if s.setup.missing => self.setup_page(body),
             Phase::Failed => self.failure(body),
             Phase::Updating => self.installing(body),
             _ => self.starting(body),
@@ -715,6 +716,77 @@ impl View<'_> {
     }
 
     // ---------- 出错 ----------
+
+    /// 第一次运行、缺 Node 或 DSH 时的安装页。
+    fn setup_page(&mut self, a: Area) {
+        let (c, s, t) = (self.canvas, self.scene, self.scene.theme);
+        let setup = &s.setup;
+        let width = (a.right - a.left - 80.0).min(620.0);
+        let left = (a.left + a.right - width) / 2.0;
+        let mut y = a.top + 52.0;
+
+        let badge = area(left, y, left + 56.0, y + 56.0);
+        c.round(badge, 16.0, t.warn_bg);
+        c.icon(icon::BACKEND, inset(badge, 15.0, 15.0), t.warn_text, 1.6);
+        y += 72.0;
+        c.text(t!("安装运行环境"), area(left, y, left + width, y + 30.0), Font::Heading, t.text, Align::Left);
+        y += 38.0;
+        let intro = t!("需要 Node.js 24.9 或更高版本和 DeepSeek Harness。可以在这里自动下载安装，不需要管理员权限。");
+        let height = c.kit.height(&intro, Font::Body, width);
+        c.paragraph(&intro, area(left, y, left + width, y + height + 2.0), Font::Body, t.dim);
+        y += height + 20.0;
+
+        for (name, status) in [("Node.js", setup.node.as_str()), ("DeepSeek Harness", setup.dsh.as_str())] {
+            c.text(name, area(left, y, left + 180.0, y + 24.0), Font::Body, t.text, Align::Left);
+            c.text(status, area(left + 180.0, y, left + width, y + 24.0), Font::Body, t.dim, Align::Left);
+            y += 30.0;
+        }
+        y += 14.0;
+
+        if setup.running || !setup.error.is_empty() || setup.percent > 0.0 {
+            let card = area(left, y, left + width, y + 112.0);
+            c.round(card, 10.0, t.card);
+            let step = match setup.step {
+                1 => t!("下载 Node.js"),
+                2 => t!("解压 Node.js"),
+                3 => t!("安装 DeepSeek Harness"),
+                4 => t!("安装完成"),
+                _ => t!("准备安装"),
+            };
+            c.text(step, area(card.left + 14.0, card.top + 10.0, card.right - 70.0, card.top + 34.0), Font::Section, t.text, Align::Left);
+            let percent = format!("{:.0}%", setup.percent);
+            c.text(&percent, area(card.right - 70.0, card.top + 10.0, card.right - 14.0, card.top + 34.0), Font::Small, t.dim, Align::Right);
+            let bar = area(card.left + 14.0, card.top + 40.0, card.right - 14.0, card.top + 48.0);
+            c.round(bar, 4.0, t.line);
+            let fill = (bar.right - bar.left) * (setup.percent / 100.0).clamp(0.0, 1.0);
+            if fill > 0.5 {
+                c.round(area(bar.left, bar.top, bar.left + fill, bar.bottom), 4.0, t.brand);
+            }
+            let (text, ink) = if setup.error.is_empty() { (setup.message.as_str(), t.dim) } else { (setup.error.as_str(), t.bad) };
+            c.paragraph(text, area(card.left + 14.0, card.top + 56.0, card.right - 14.0, card.top + 106.0), Font::Small, ink);
+            y += 124.0;
+        }
+
+        let label = if setup.running {
+            t!("正在安装…")
+        } else if !setup.error.is_empty() {
+            t!("重试")
+        } else {
+            t!("自动安装")
+        };
+        if setup.running {
+            c.spinner(left + 14.0, y + 19.0, 8.0, s.clock * 1.1, t.line, t.brand, 2.0);
+            c.text(label, area(left + 34.0, y, left + width, y + 38.0), Font::Strong, t.dim, Align::Left);
+        } else {
+            let spot = area(left, y, left + c.kit.width(label, Font::Strong) + 48.0, y + 38.0);
+            let look = if setup.error.is_empty() { Look::Primary } else { Look::Outline };
+            self.button(Action::InstallRuntime, spot, label, None, look, Font::Strong);
+        }
+        y += 50.0;
+        let note = t!("会从 nodejs.org 下载 Node.js，再从 npm 安装 DeepSeek Harness，装在数据目录里。DSH 依赖较多，首次安装可能需要几分钟。");
+        let note_height = c.kit.height(&note, Font::Small, width);
+        c.paragraph(&note, area(left, y, left + width, y + note_height + 2.0), Font::Small, t.dim);
+    }
 
     fn failure(&mut self, a: Area) {
         let state = self.scene.state;

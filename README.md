@@ -34,8 +34,7 @@
 
 - Windows 10 或 Windows 11，64 位（x64）。
 - Microsoft Edge WebView2 运行时（Windows 11 自带；Windows 10 一般也已随 Edge 安装）。
-- Node.js **24.9 或更高版本**。
-- 已安装 DSH：
+- Node.js **24.9 或更高版本**和 DSH：第一次启动会自动检测；缺了会显示“安装运行环境”页，点“自动安装”就会下载 Node.js、从 npm 安装 DSH，装在数据目录里，不需要管理员权限。也可以按老办法手动装：
 
   ```powershell
   npm install -g @deepseek-ai/dsh
@@ -55,7 +54,7 @@
 
 ### 装好之后
 
-第一次启动时，壳会自动找到 Node.js 和全局安装的 DSH，在本机启动 `dsh --profile web`。看到“运行中”就可以用了。数据、日志和网页缓存放在 `%LOCALAPPDATA%\WhalePod`。
+第一次启动时，壳会自动找 Node.js 和 DSH；如果缺，会先显示安装页，点“自动安装”即可（有进度、可重试、断点续传），装完自动启动后端。看到“运行中”就可以用了。数据、日志和网页缓存放在 `%LOCALAPPDATA%\WhalePod`。
 
 ## 使用
 
@@ -131,6 +130,8 @@ AI 有问题要问你时也一样：有页面就在页面里回答，没有页�
 | `port` | 后端端口。`0` 表示自动选择 | `3080` |
 | `nodePath` | 指定 `node.exe`。不填就自动找 | 空 |
 | `dshInstallDir` | 指定 DSH 安装目录。不填就自动找 | 空 |
+| `nodeMirror` | Node.js 下载地址前缀。空 = 官方 nodejs.org；中文系统会优先国内 CDN，失败自动换源 | 空 |
+| `npmRegistry` | npm 源。空 = 官方 npmjs；中文系统会优先 npmmirror，失败自动换源 | 空 |
 | `workspace` | AI 的工作区 | `%USERPROFILE%\WhalePod-workspace` |
 | `startupTimeoutSeconds` | 等后端就绪的秒数，限制在 30–900 | `180` |
 | `checkUpdates` | 定时检查 DSH 新版本 | `true` |

@@ -12,12 +12,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use harness::config::{self, Config};
 use harness::i18n::{self, Lang};
 use harness::paths::{window_class, Paths};
-use harness::{logfile, proc};
+use harness::{locate, logfile, proc};
 use serde_json::{json, Value};
 use windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -44,7 +45,7 @@ use crate::paint::{area, buffered, contains, Area, Kit};
 use crate::popup::{self, Place, Tag, WM_APP_POPUP};
 use crate::shell::{self, Tray, WM_APP_TRAY};
 use crate::ledger::Ledger;
-use crate::view::{hit, icon, Action, Button, Cover, Memory, Scene, Site, Steps, Theme, View, STRIP};
+use crate::view::{hit, icon, Action, Button, Cover, Memory, Scene, SetupLook, Site, Steps, Theme, View, STRIP};
 use crate::web::{
     self, WM_APP_ADDRESS, WM_APP_CONTENT, WM_APP_KEY, WM_APP_LOADING, WM_APP_NAVIGATED, WM_APP_OPEN, WM_APP_OPEN_TAB, WM_APP_THEME, WM_APP_TITLE,
     WM_APP_WEB_FAILED,
@@ -66,6 +67,8 @@ pub const WM_APP_SHOW: u32 = WM_APP + 4;
 pub const SHOWN: usize = 0x4453_4821;
 /// 重新看一遍待批准的请求要不要弹出来。排进消息队列做，免得在弹窗里套弹窗。
 const WM_APP_REVIEW: u32 = WM_APP + 5;
+/// 自动安装运行环境有进度了。
+const WM_APP_SETUP: u32 = WM_APP + 6;
 
 const TIMER_TICK: usize = 1;
 const TIMER_ANIMATE: usize = 2;
@@ -100,6 +103,18 @@ struct Startup {
     done: [Option<f32>; 3],
 }
 
+/// 自动安装 Node.js 和 DSH 的进度；安装线程和界面共用。
+#[derive(Default)]
+struct SetupState {
+    running: bool,
+    step: usize,
+    percent: f32,
+    message: String,
+    error: String,
+    /// 装好后待写回配置。
+    config: Option<Config>,
+}
+
 impl Startup {
     fn new() -> Startup {
         Startup { began: Instant::now(), done: [None; 3] }
@@ -116,6 +131,8 @@ pub struct App {
     bridge: Bridge,
     account: Account,
     state: RefCell<Snapshot>,
+    /// 自动安装运行环境的进度，安装线程也会写。
+    setup: Arc<Mutex<SetupState>>,
 
     // ---- 标签页
     tabs: RefCell<Vec<Tab>>,
@@ -268,6 +285,7 @@ pub fn run(paths: Paths, settings: Config, recovered: bool) -> windows::core::Re
             balance: RefCell::default(),
             paths,
             state: RefCell::default(),
+            setup: Arc::new(Mutex::new(SetupState::default())),
             tabs: RefCell::default(),
             active: Cell::new(0),
             next_id: Cell::new(1),
@@ -476,6 +494,24 @@ impl App {
                 }
                 self.apply_theme();
                 return None;
+            }
+            WM_APP_SETUP => {
+                let config = {
+                    let mut setup = self.setup.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    setup.config.take()
+                };
+                if let Some(config) = config {
+                    {
+                        let mut current = self.config.borrow_mut();
+                        *current = config;
+                        if let Err(e) = config::save(&self.paths, &current) {
+                            harness::log!("设置存不下来：{e}");
+                        }
+                    }
+                    self.link.send(Command::Restart { any_port: false });
+                }
+                self.redraw();
+                return Some(0);
             }
 
             WM_MOUSEMOVE => {
@@ -747,9 +783,29 @@ impl App {
         if self.scroll.get() > limit {
             self.scroll.set(limit);
         }
+        let missing = if state.phase == Phase::Failed { locate::missing(&self.config.borrow()) } else { None };
+        let (node, dsh) = match missing {
+            Some(locate::Missing::Node) => (t!("需要安装"), t!("需要先装 Node.js")),
+            Some(locate::Missing::Dsh) => (t!("已找到"), t!("需要安装")),
+            None => (t!("已找到"), t!("已找到")),
+        };
+        let setup = {
+            let setup = self.setup.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            SetupLook {
+                missing: missing.is_some(),
+                node: node.to_string(),
+                dsh: dsh.to_string(),
+                running: setup.running,
+                step: setup.step,
+                percent: setup.percent,
+                message: setup.message.clone(),
+                error: setup.error.clone(),
+            }
+        };
         let scene = Scene {
             theme: self.theme.get(),
             state: &state,
+            setup,
             log: &board.log,
             tabs: &looks,
             active: self.active.get(),
@@ -938,6 +994,7 @@ impl App {
             Action::Language => self.show_lang_menu(),
             Action::CopyLog => self.copy_log(),
             Action::OpenLogFolder => self.open_log_folder(),
+            Action::InstallRuntime => self.start_install(),
             Action::SignIn => self.sign_in(),
             Action::Pill => self.pill_clicked(),
             Action::OpenMenu | Action::MoreMenu => self.toggle_menu(action),
@@ -1262,6 +1319,54 @@ impl App {
         if !shell::open(&self.paths.logs.to_string_lossy()) {
             self.say(t!("没能打开日志文件夹"));
         }
+    }
+
+    /// 在后台线程里下载 Node、安装 DSH；进度通过 WM_APP_SETUP 回到界面。
+    fn start_install(&self) {
+        {
+            let mut setup = self.setup.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            if setup.running {
+                return;
+            }
+            setup.running = true;
+            setup.step = 0;
+            setup.percent = 0.0;
+            setup.message = t!("准备安装…").into();
+            setup.error.clear();
+            setup.config = None;
+        }
+        let state = self.setup.clone();
+        let paths = self.paths.clone();
+        let config = self.config.borrow().clone();
+        let window = self.window.0 as isize;
+        std::thread::spawn(move || {
+            let result = {
+                let mut report = |progress: harness::install::Progress| {
+                    if let Ok(mut setup) = state.lock() {
+                        setup.running = true;
+                        setup.step = progress.step;
+                        setup.percent = progress.percent;
+                        setup.message = progress.message;
+                    }
+                    let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WM_APP_SETUP, WPARAM(0), LPARAM(0)) };
+                };
+                harness::install::install(&paths, &config, &mut report)
+            };
+            if let Ok(mut setup) = state.lock() {
+                setup.running = false;
+                match result {
+                    Ok(config) => {
+                        setup.step = 4;
+                        setup.percent = 100.0;
+                        setup.message = t!("安装完成，正在启动…").into();
+                        setup.config = Some(config);
+                    }
+                    Err(e) => setup.error = e,
+                }
+            }
+            let _ = unsafe { PostMessageW(Some(HWND(window as *mut _)), WM_APP_SETUP, WPARAM(0), LPARAM(0)) };
+        });
+        self.redraw();
     }
 
     /// 选一个文件夹当 AI 的工作区。改了要重启后端才生效。

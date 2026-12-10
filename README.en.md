@@ -34,8 +34,7 @@ The shell does not modify DSH and does not give it extra permissions. The AI sti
 
 - Windows 10 or Windows 11, 64-bit (x64).
 - Microsoft Edge WebView2 Runtime (included with Windows 11; usually present on Windows 10 with Edge).
-- Node.js **24.9 or later**.
-- DSH installed:
+- Node.js **24.9 or later** and DSH: checked automatically on first launch. If they are missing, WhalePod shows an “Install the runtime” page; click “Install automatically” and it downloads Node.js and installs DSH with npm into the data folder, with no administrator rights. The manual route still works:
 
   ```powershell
   npm install -g @deepseek-ai/dsh
@@ -55,7 +54,7 @@ Download `WhalePod-<version>-win-x64.zip`, extract it, and run `WhalePod\WhalePo
 
 ### First run
 
-On first start the shell locates Node.js and the globally installed DSH, then starts `dsh --profile web` locally. When the console shows “Running”, it is ready. Data, logs and the web cache live in `%LOCALAPPDATA%\WhalePod`.
+On first start WhalePod looks for Node.js and DSH. If they are missing, it shows the install page first; click “Install automatically” (progress, retry, resumable download), and the backend starts as soon as it finishes. When the console shows “Running”, it is ready. Data, logs and the web cache live in `%LOCALAPPDATA%\WhalePod`.
 
 ## Usage
 
@@ -131,6 +130,8 @@ The settings file is `%LOCALAPPDATA%\WhalePod\config.json`. The old `DeepSeekHar
 | `port` | Backend port. `0` means choose automatically | `3080` |
 | `nodePath` | Path to `node.exe`; auto-detected when empty | empty |
 | `dshInstallDir` | DSH install directory; auto-detected when empty | empty |
+| `nodeMirror` | Node.js download base URL. Empty = official nodejs.org; Chinese systems try the China CDN first and fall back automatically | empty |
+| `npmRegistry` | npm registry. Empty = official npmjs; Chinese systems try npmmirror first and fall back automatically | empty |
 | `workspace` | Directory where the AI works | `%USERPROFILE%\WhalePod-workspace` |
 | `startupTimeoutSeconds` | Seconds to wait for the backend, clamped to 30–900 | `180` |
 | `checkUpdates` | Periodically check for a new DSH version | `true` |
