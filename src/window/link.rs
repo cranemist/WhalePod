@@ -75,6 +75,7 @@ fn strings(value: &Value) -> Vec<String> {
 pub enum Command {
     Restart { any_port: bool },
     Install { version: String },
+    CancelUpdate,
     Shutdown,
     /// 让后端交还暂时用不着的内存。
     Trim,
@@ -162,6 +163,7 @@ impl Worker {
             loop {
                 match self.commands.recv() {
                     Ok(Command::Restart { .. } | Command::Install { .. }) => break,
+                    Ok(Command::CancelUpdate) => {}
                     Ok(Command::Pace(pace)) => self.pace = pace,
                     Ok(Command::Trim) => {}
                     Ok(Command::Lang(_)) => {}
@@ -232,6 +234,9 @@ impl Worker {
                     }
                     Command::Install { version } => {
                         guard.ask(&json!({ "cmd": "install", "version": version }))?;
+                    }
+                    Command::CancelUpdate => {
+                        let _ = guard.ask(&json!({ "cmd": "cancelUpdate" }));
                     }
                     Command::Trim => {
                         let reply = guard.ask(&json!({ "cmd": "trim" }))?;

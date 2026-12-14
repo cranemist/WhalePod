@@ -1,13 +1,10 @@
-//! 更新 DSH 本体。
-//!
-//! 本程序不打包 DSH，用的是 npm 全局安装的那一份，所以更新就是替用户执行
-//! `npm install -g @deepseek-ai/dsh@新版本`。走 npm 可以沿用用户自己的镜像源和代理设置。
-//! 对话、插件和设置都在 `~/.dsh`，更新不会碰它们。
-
 use std::cmp::Ordering;
+use std::ffi::OsString;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::mpsc::{channel, RecvTimeoutError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use harness::locate::Runtime;
@@ -19,16 +16,111 @@ use crate::state::{Phase, Shared};
 
 const PACKAGE: &str = "@deepseek-ai/dsh";
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+const OFFICIAL: &str = "https://registry.npmjs.org";
+const MIRROR: &str = "https://registry.npmmirror.com";
+
+#[derive(Default)]
+pub struct Cancel {
+    canceled: AtomicBool,
+    job: Mutex<Option<Arc<Job>>>,
+}
+
+impl Cancel {
+    pub fn cancel(&self) {
+        self.canceled.store(true, AtomicOrdering::SeqCst);
+        if let Ok(job) = self.job.lock() {
+            if let Some(job) = job.as_ref() {
+                job.terminate();
+            }
+        }
+    }
+
+    pub fn is_canceled(&self) -> bool {
+        self.canceled.load(AtomicOrdering::SeqCst)
+    }
+
+    fn attach(&self, job: &Arc<Job>) {
+        if let Ok(mut slot) = self.job.lock() {
+            *slot = Some(job.clone());
+        }
+    }
+
+    fn detach(&self) {
+        if let Ok(mut slot) = self.job.lock() {
+            *slot = None;
+        }
+    }
+}
+
+struct Detach<'a>(&'a Cancel);
+
+impl Drop for Detach<'_> {
+    fn drop(&mut self) {
+        self.0.detach();
+    }
+}
+
+#[derive(Clone)]
+pub struct Rollback {
+    pub backup: PathBuf,
+    pub dsh_dir: PathBuf,
+    pub old_version: String,
+    pub new_version: String,
+}
+
+pub fn backup(runtime: &Runtime, new_version: &str) -> Result<Rollback, String> {
+    let dsh_dir = runtime.dsh_dir.clone();
+    let backup = dsh_dir.with_file_name(format!("dsh.rollback-{}-{}", safe(&runtime.dsh_version), now()));
+    if backup.exists() {
+        let _ = std::fs::remove_dir_all(&backup);
+    }
+    std::fs::rename(&dsh_dir, &backup).map_err(|e| t!("无法备份当前 DSH：{e}", e = e))?;
+    Ok(Rollback { backup, dsh_dir, old_version: runtime.dsh_version.clone(), new_version: new_version.to_string() })
+}
+
+pub fn restore(rollback: &Rollback) -> Result<(), String> {
+    if rollback.dsh_dir.exists() {
+        let _ = std::fs::remove_dir_all(&rollback.dsh_dir);
+    }
+    std::fs::rename(&rollback.backup, &rollback.dsh_dir).map_err(|e| t!("无法恢复旧版 DSH：{e}", e = e))
+}
+
+pub fn discard(rollback: &Rollback) {
+    let _ = std::fs::remove_dir_all(&rollback.backup);
+}
+
+fn safe(version: &str) -> String {
+    version.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' }).collect()
+}
+
+pub fn registries(configured: Option<&str>) -> Vec<String> {
+    let probe = |host: &str| -> Option<u128> {
+        let addr = (host, 443).to_socket_addrs().ok()?.next()?;
+        let started = Instant::now();
+        TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
+        Some(started.elapsed().as_millis())
+    };
+    let mut choices = vec![(probe("registry.npmjs.org"), OFFICIAL.to_string()), (probe("registry.npmmirror.com"), MIRROR.to_string())];
+    choices.sort_by_key(|(ms, _)| ms.unwrap_or(u128::MAX));
+    if let Some(configured) = configured {
+        let mut list = vec![configured.to_string()];
+        for (_, url) in choices {
+            if url != configured {
+                list.push(url);
+            }
+        }
+        return list;
+    }
+    choices.into_iter().map(|(_, url)| url).collect()
+}
 
 pub struct Npm {
     node: PathBuf,
     cli: PathBuf,
-    /// 全局安装目录，更新要装回 DSH 现在所在的地方。
     prefix: PathBuf,
 }
 
 impl Npm {
-    /// DSH 不是用 npm 全局安装的（比如源码目录）就返回 `None`，不提供更新。
     pub fn find(runtime: &Runtime) -> Option<Npm> {
         let prefix = runtime.dsh_dir.ancestors().nth(3)?.to_path_buf();
         if !runtime.dsh_dir.eq(&prefix.join("node_modules\\@deepseek-ai\\dsh")) {
@@ -40,27 +132,38 @@ impl Npm {
     }
 
     pub fn latest(&self) -> Result<String, String> {
-        let output = self.run(&["view", PACKAGE, "dist-tags.latest"], Duration::from_secs(60), |_| {})?;
+        self.latest_with(None)
+    }
+
+    pub fn latest_with(&self, registry: Option<&str>) -> Result<String, String> {
+        let output = self.run(&["view", PACKAGE, "dist-tags.latest"], Duration::from_secs(60), |_| {}, registry, &Cancel::default())?;
         let version = output.lines().map(str::trim).rfind(|line| parse(line).is_some());
         version.map(str::to_string).ok_or_else(|| t!("没有查到版本号").into())
     }
 
-    pub fn install(&self, version: &str, each: impl FnMut(&str)) -> Result<(), String> {
+    pub fn install(&self, version: &str, registry: Option<&str>, each: impl FnMut(&str), cancel: &Cancel) -> Result<(), String> {
         if parse(version).is_none() {
             return Err(t!("版本号无效：{version}", version = version));
         }
         let package = format!("{PACKAGE}@{version}");
         let prefix = self.prefix.to_string_lossy();
         let args = ["install", "--global", "--prefix", &prefix, "--no-audit", "--no-fund", &package];
-        self.run(&args, Duration::from_secs(30 * 60), each).map(|_| ())
+        self.run(&args, Duration::from_secs(30 * 60), each, registry, cancel).map(|_| ())
     }
 
-    /// 运行 npm 并返回标准输出；失败时返回 npm 给出的原因。
-    fn run(&self, args: &[&str], timeout: Duration, mut each: impl FnMut(&str)) -> Result<String, String> {
+    fn run(&self, args: &[&str], timeout: Duration, mut each: impl FnMut(&str), registry: Option<&str>, cancel: &Cancel) -> Result<String, String> {
+        if cancel.is_canceled() {
+            return Err(t!("已取消").into());
+        }
         let fail = |e: windows::core::Error| t!("无法运行 npm：{e}", e = e);
-        let job = Job::new().map_err(fail)?;
-        let args: Vec<_> = std::iter::once(self.cli.clone().into()).chain(args.iter().map(Into::into)).collect();
-        let child = spawn_in_job(&self.node, &args, &self.prefix, &[("NO_UPDATE_NOTIFIER", Some("1"))], &job).map_err(fail)?;
+        let job = Arc::new(Job::new().map_err(fail)?);
+        let args: Vec<OsString> = std::iter::once(OsString::from(self.cli.clone()))
+            .chain(args.iter().map(|arg| OsString::from(*arg)))
+            .chain(registry.iter().flat_map(|registry| [OsString::from("--registry"), OsString::from(*registry)]))
+            .collect();
+        let child = spawn_in_job(&self.node, &args, &self.prefix, &[("NO_UPDATE_NOTIFIER", Some("1"))], job.as_ref()).map_err(fail)?;
+        cancel.attach(&job);
+        let _detach = Detach(cancel);
         let (sender, lines) = channel();
         let readers: [(bool, std::fs::File); 2] = [(false, child.stdout), (true, child.stderr)];
         for (is_error, stream) in readers {
@@ -72,10 +175,14 @@ impl Npm {
             });
         }
         drop(sender);
-
         let deadline = Instant::now() + timeout;
         let (mut output, mut problems) = (String::new(), Vec::new());
         loop {
+            if cancel.is_canceled() {
+                job.terminate();
+                let _ = wait_exit(&child.process, 5_000);
+                return Err(t!("已取消").into());
+            }
             match lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Ok((is_error, line)) => {
                     each(&line);
@@ -92,6 +199,10 @@ impl Npm {
                     return Err(t!("等待太久，已停止").into());
                 }
             }
+        }
+        if cancel.is_canceled() {
+            job.terminate();
+            return Err(t!("已取消").into());
         }
         match wait_exit(&child.process, 10_000) {
             Some(0) => Ok(output),

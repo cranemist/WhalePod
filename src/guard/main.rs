@@ -39,6 +39,8 @@ pub enum Event {
     Install {
         version: String,
     },
+    /// 取消正在进行的更新：杀掉 npm，并把备份的旧版本换回来。
+    CancelUpdate,
     Shutdown,
 }
 
@@ -120,7 +122,27 @@ impl Guard {
         let mut any_port = false;
         loop {
             generation += 1;
-            let (reason, conflict) = match self.attempt(generation, any_port) {
+            let outcome = self.attempt(generation, any_port);
+            if matches!(&outcome, Outcome::Crashed { .. } | Outcome::Blocked { .. }) {
+                if let Some(rollback) = self.shared.lock().rollback.take() {
+                    let restored = update::restore(&rollback);
+                    {
+                        let mut state = self.shared.lock();
+                        state.phase = Phase::Starting;
+                        state.previous.clear();
+                        state.update_error.clear();
+                        match &restored {
+                            Ok(()) => state.say(&t!("新版本没有启动，已自动回退到 DSH {version}", version = rollback.old_version)),
+                            Err(e) => state.say(&t!("新版本没有启动，回退失败：{e}", e = e)),
+                        }
+                    }
+                    update::avoid(&self.paths.update_record, &rollback.new_version);
+                    crashes.clear();
+                    any_port = false;
+                    continue;
+                }
+            }
+            let (reason, conflict) = match outcome {
                 Outcome::Shutdown => return,
                 Outcome::Restart { any_port: next } => {
                     any_port |= next;
@@ -185,7 +207,7 @@ impl Guard {
         }
     }
 
-    /// 用 npm 换一个 DSH 版本。此时后端已经停了，文件不会被占用。
+    /// 停下后端，备份旧 DSH，后台跑 npm；期间可取消，失败/取消都换回旧版本。
     fn install(&self, version: &str) {
         let runtime = {
             let mut state = self.shared.lock();
@@ -196,30 +218,143 @@ impl Guard {
             state.expected = Duration::from_secs(240);
             state.runtime.clone()
         };
-        let from = runtime.as_ref().map(|r| r.dsh_version.clone()).unwrap_or_default();
-        self.shared.lock().say(&t!("开始安装 DSH {version}（原来是 {from}）", version = version, from = from));
-        let result = match runtime.as_ref().and_then(update::Npm::find) {
-            Some(npm) => npm.install(version, |line| self.shared.lock().say(line)),
-            None => Err(t!("DSH 不是用 npm 全局安装的，请手动更新").into()),
+        let Some(runtime) = runtime else {
+            let mut state = self.shared.lock();
+            state.updating.clear();
+            state.phase = Phase::Starting;
+            state.say(&t!("找不到正在使用的 DSH，无法更新"));
+            return;
         };
+        let from = runtime.dsh_version.clone();
+        self.shared.lock().say(&t!("开始安装 DSH {version}（原来是 {from}）", version = version, from = from));
+        let Some(npm) = update::Npm::find(&runtime) else {
+            let mut state = self.shared.lock();
+            state.updating.clear();
+            state.phase = Phase::Starting;
+            state.update_error = t!("DSH 不是用 npm 全局安装的，请手动更新").to_string();
+            let reason = state.update_error.clone();
+            state.say(&reason);
+            return;
+        };
+        let rollback = match update::backup(&runtime, version) {
+            Ok(rollback) => rollback,
+            Err(e) => {
+                let mut state = self.shared.lock();
+                state.updating.clear();
+                state.phase = Phase::Starting;
+                state.update_error = e.clone();
+                state.say(&t!("无法备份当前 DSH，更新没有开始：{e}", e = e));
+                return;
+            }
+        };
+        let settings = config::load(&self.paths).0;
+        let registries = update::registries(settings.npm_registry.as_deref());
+        self.shared.lock().say(&t!("更新源：{source}", source = registries.join(" / ")));
+
+        let cancel = Arc::new(update::Cancel::default());
+        let cancel_thread = cancel.clone();
+        let (done, finished) = channel();
+        let shared = self.shared.clone();
+        let version_owned = version.to_string();
+        let registries_owned = registries.clone();
+        let dsh_dir = rollback.dsh_dir.clone();
+        std::thread::spawn(move || {
+            let mut last = t!("更新没有结果").to_string();
+            for (index, registry) in registries_owned.iter().enumerate() {
+                if cancel_thread.is_canceled() {
+                    last = t!("已取消").to_string();
+                    break;
+                }
+                if index > 0 {
+                    let _ = std::fs::remove_dir_all(&dsh_dir);
+                    shared.lock().say(&t!("换一个更新源重试…"));
+                }
+                shared.lock().say(&t!("使用 npm 源：{registry}", registry = registry));
+                let result = npm.install(&version_owned, Some(registry), |line| shared.lock().say(line), &cancel_thread);
+                match result {
+                    Ok(()) => {
+                        let _ = done.send(Ok(()));
+                        return;
+                    }
+                    Err(_) if cancel_thread.is_canceled() => {
+                        let _ = done.send(Err(t!("已取消").to_string()));
+                        return;
+                    }
+                    Err(e) => last = e,
+                }
+            }
+            let _ = done.send(Err(last));
+        });
+
+        let mut result = None;
+        loop {
+            match finished.recv_timeout(Duration::from_millis(200)) {
+                Ok(value) => {
+                    result = Some(value);
+                    break;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    result = Some(Err(t!("更新进程退出了").into()));
+                    break;
+                }
+            }
+            while let Ok(event) = self.events.try_recv() {
+                match event {
+                    Event::CancelUpdate => {
+                        if !cancel.is_canceled() {
+                            cancel.cancel();
+                            self.shared.lock().say(&t!("正在取消更新…"));
+                        }
+                    }
+                    Event::Shutdown => cancel.cancel(),
+                    _ => {}
+                }
+            }
+        }
+        let result = result.unwrap_or_else(|| Err(t!("更新没有结果").into()));
+        let canceled = cancel.is_canceled();
         let mut state = self.shared.lock();
         state.updating.clear();
         state.phase = Phase::Starting;
         match result {
             Ok(()) => {
-                // 退回旧版之后不再提供“再退回”，避免来回倒
-                state.previous = if update::is_newer(version, &from) {
-                    from
+                if !rollback.dsh_dir.join("lib\\bin.js").is_file() || !rollback.dsh_dir.join("package.json").is_file() {
+                    drop(state);
+                    let _ = update::restore(&rollback);
+                    let mut state = self.shared.lock();
+                    state.phase = Phase::Starting;
+                    state.update_error = t!("新版本文件不完整").to_string();
+                    state.say(&t!("新版本文件不完整，已回退到 DSH {version}", version = from));
+                    update::avoid(&self.paths.update_record, version);
                 } else {
-                    update::avoid(&self.paths.update_record, &from);
-                    String::new()
-                };
-                state.update.clear();
-                state.say(&t!("DSH {version} 安装完成", version = version));
+                    state.rollback = Some(rollback);
+                    // 退回旧版之后不再提供“再退回”，避免来回倒
+                    state.previous = if update::is_newer(version, &from) {
+                        from
+                    } else {
+                        update::avoid(&self.paths.update_record, &from);
+                        String::new()
+                    };
+                    state.update.clear();
+                    state.say(&t!("DSH {version} 安装完成，正在启动验证", version = version));
+                }
             }
             Err(reason) => {
-                state.say(&t!("DSH {version} 没有装上：{reason}", version = version, reason = reason));
-                state.update_error = reason;
+                drop(state);
+                let restored = update::restore(&rollback);
+                let mut state = self.shared.lock();
+                state.phase = Phase::Starting;
+                state.previous.clear();
+                state.update_error = reason.clone();
+                if canceled {
+                    state.say(&t!("已取消更新，回到 DSH {version}", version = from));
+                } else if let Err(e) = restored {
+                    state.say(&t!("{reason}；回退也没有完成：{e}", reason = reason, e = e));
+                } else {
+                    state.say(&t!("{reason}；已回退到 DSH {version}", reason = reason, version = from));
+                    update::avoid(&self.paths.update_record, version);
+                }
             }
         }
     }
@@ -312,6 +447,7 @@ impl Guard {
                     return Outcome::Restart { any_port };
                 }
                 Some(Event::Install { version }) => return Outcome::Install { version },
+                Some(Event::CancelUpdate) => {}
                 Some(Event::Shutdown) => return Outcome::Shutdown,
                 // 上一次运行留下的迟到消息
                 Some(Event::Ready(..) | Event::Exited(..)) => {}
@@ -328,9 +464,14 @@ impl Guard {
         state.url = url;
         // 新版本能正常启动，更新算是成功了
         state.previous.clear();
+        let rollback = state.rollback.take();
         let text = t!("后端就绪，用时 {seconds} 秒，端口 {port}", seconds = format!("{:.1}", state.startup.as_secs_f32()), port = state.port);
         state.say(&text);
         startup::record(&self.paths.startup_history, state.startup);
+        drop(state);
+        if let Some(rollback) = rollback {
+            update::discard(&rollback);
+        }
     }
 
     fn choose_port(&self, config: &Config, any_port: bool, generation: u32) -> Result<u16, String> {

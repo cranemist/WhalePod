@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "whalepod"
-version = "2.4.1"
+version = "2.4.2"
 dependencies = [
  "serde_json",
  "webview2-com",

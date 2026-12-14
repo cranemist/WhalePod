@@ -724,8 +724,12 @@ impl View<'_> {
         let errors = s.log.iter().filter(|line| Self::log_error(line.as_str())).count();
         let warnings = s.log.iter().filter(|line| Self::log_warning(line.as_str())).count();
         c.text(t!("当前"), area(left, y, left + 34.0, y + 18.0), Font::Small, t.faint, Align::Left);
-        c.text(&latest, area(left + 38.0, y, right - 250.0, y + 18.0), Font::Mono, ink, Align::Left);
-        let mut chip_right = right;
+        c.text(&latest, area(left + 38.0, y, right - 330.0, y + 18.0), Font::Mono, ink, Align::Left);
+        let cancel_label = t!("取消更新");
+        let cancel_width = c.kit.width(cancel_label, Font::Small) + 16.0;
+        let cancel = area(right - cancel_width, y - 2.0, right, y + 20.0);
+        self.button(Action::CancelUpdate, cancel, cancel_label, None, Look::Ghost, Font::Small);
+        let mut chip_right = cancel.left - 10.0;
         if warnings > 0 {
             let label = t!("{n} 条警告", n = warnings);
             let chip_width = c.kit.width(&label, Font::Small) + 12.0;

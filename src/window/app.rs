@@ -1053,6 +1053,10 @@ impl App {
                 let version = self.state.borrow().previous.clone();
                 self.link.send(Command::Install { version });
             }
+            Action::CancelUpdate => {
+                self.link.send(Command::CancelUpdate);
+                self.say(t!("正在取消更新…"));
+            }
             Action::AnotherBackend => self.link.send(Command::Restart { any_port: true }),
             Action::ToTray => self.go_background(),
             Action::RetryTab(id) => self.retry_tab(id),

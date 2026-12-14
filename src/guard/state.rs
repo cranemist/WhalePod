@@ -10,6 +10,8 @@ use harness::proc::Job;
 use harness::util::redact;
 use serde_json::{json, Value};
 
+use crate::update::Rollback;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Phase {
     Starting,
@@ -65,6 +67,8 @@ pub struct State {
     pub update_error: String,
     /// 刚更新完、新版还没证明能用时，记着可以退回的旧版本。
     pub previous: String,
+    /// 更新时旧的 DSH 包备份；新版正常启动后删除，启动失败则换回来。
+    pub rollback: Option<Rollback>,
     pub window: Window,
     log: VecDeque<String>,
     log_next: u64,
@@ -109,6 +113,7 @@ impl Shared {
             updating: String::new(),
             update_error: String::new(),
             previous: String::new(),
+            rollback: None,
             window: Window { connections: 0, seen: false, absent_since: now, exe: window_exe, reopened: Vec::new() },
             log: VecDeque::new(),
             log_next: 0,

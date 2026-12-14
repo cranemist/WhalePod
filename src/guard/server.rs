@@ -87,6 +87,7 @@ fn answer(request: &Value, shared: &Shared, sender: &Sender<Event>) -> Value {
             let version = request["version"].as_str().unwrap_or_default().to_string();
             json!({ "ok": sender.send(Event::Install { version }).is_ok() })
         }
+        Some("cancelUpdate") => json!({ "ok": sender.send(Event::CancelUpdate).is_ok() }),
         Some("trim") => json!({ "ok": true, "freed": trim(shared) }),
         Some("shutdown") => {
             shared.lock().phase = Phase::Stopping;

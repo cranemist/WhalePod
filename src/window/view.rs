@@ -282,6 +282,8 @@ pub enum Action {
     OpenLogFolder,
     /// 首次运行时自动安装 Node.js 和 DSH。
     InstallRuntime,
+    /// 取消正在进行的 DSH 更新。
+    CancelUpdate,
 }
 
 impl Action {
@@ -298,6 +300,7 @@ impl Action {
             Action::CopyLog => t!("复制日志"),
             Action::OpenLogFolder => t!("日志文件夹"),
             Action::InstallRuntime => t!("自动安装运行环境"),
+            Action::CancelUpdate => t!("取消正在进行的更新"),
             _ => "",
         }
     }
