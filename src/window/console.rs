@@ -681,71 +681,177 @@ impl View<'_> {
     fn installing(&mut self, a: Area) {
         let (c, s, t) = (self.canvas, self.scene, self.scene.theme);
         let state = s.state;
-        let width = (a.right - a.left - 48.0).min(540.0);
+        let available = a.right - a.left;
+        let width = (available - 64.0).min(1040.0).max(320.0_f32.min(available - 24.0));
         let left = (a.left + a.right - width) / 2.0;
         let right = left + width;
-        let mut y = a.top + ((a.bottom - a.top - 330.0) / 2.0 - 12.0).max(24.0);
-        c.logo(area(left, y, left + 44.0, y + 44.0), 10.0);
+        let mut y = a.top + 32.0;
+
+        // 整个页面只有这一块深色；其他都靠留白和细线分层
+        let hero = area(left, y, right, y + 116.0);
+        c.round(hero, 18.0, t.hero);
+        let badge = area(hero.left + 26.0, hero.top + 30.0, hero.left + 74.0, hero.top + 78.0);
+        c.round(badge, 14.0, t.hero_text);
+        c.logo(inset(badge, 10.0, 10.0), 8.0);
         let title = t!("正在安装 DSH {updating}", updating = state.updating);
-        c.text(&title, area(left + 58.0, y - 1.0, right, y + 25.0), Font::Heading, t.text, Align::Left);
+        c.text(&title, area(badge.right + 18.0, hero.top + 22.0, hero.right - 180.0, hero.top + 56.0), Font::Title, t.hero_text, Align::Left);
         let elapsed = state.elapsed_ms + s.since_update_ms();
-        let timing = t!("已用 {time}，通常要几分钟，请不要关机", time = format_clock(elapsed / 1000));
-        let line = area(left + 58.0, y + 25.0, right, y + 45.0);
-        c.text(&timing, line, Font::Body, t.dim, Align::Left);
-        self.moving.push(line);
-        y += 44.0 + 22.0;
+        let sub = t!("更新中 · 已用 {time}", time = format_clock(elapsed / 1000));
+        c.text(&sub, area(badge.right + 18.0, hero.top + 62.0, hero.right - 180.0, hero.top + 82.0), Font::Small, t.hero_dim, Align::Left);
+        let estimate = t!("按时间估算");
+        let estimate_width = c.kit.width(estimate, Font::Small);
+        c.text(estimate, area(hero.right - 26.0 - estimate_width, hero.top + 32.0, hero.right - 26.0, hero.top + 50.0), Font::Small, t.hero_dim, Align::Right);
 
         let ratio = elapsed as f32 / state.expected_ms.max(3000) as f32;
         let fraction = 0.04 + 0.92 * (1.0 - (-1.8 * ratio).exp());
-        let bar = area(left, y, right, y + 6.0);
-        c.round(bar, 3.0, t.card);
-        c.round(area(bar.left, bar.top, bar.left + (bar.right - bar.left) * fraction, bar.bottom), 3.0, t.brand);
-        self.moving.push(inset(bar, -2.0, -2.0));
-        y += 6.0 + 22.0;
+        let track = area(hero.left + 26.0, hero.bottom - 22.0, hero.right - 26.0, hero.bottom - 20.0);
+        c.round(track, 1.0, t.hero_track);
+        let end = track.left + (track.right - track.left) * fraction;
+        c.round(area(track.left, track.top, end, track.bottom), 1.0, t.hero_text);
+        c.round(area(end - 2.0, track.top - 1.0, end + 2.0, track.bottom + 1.0), 2.0, t.hero_text);
+        self.moving.push(inset(track, -2.0, -2.0));
+        y = hero.bottom + 22.0;
 
-        let block = area(left, y, right, y + 8.0 * 20.0 + 24.0);
-        c.round(block, 10.0, t.card);
-        let start = s.log.len().saturating_sub(8);
-        for (row, line) in s.log.range(start..).enumerate() {
-            let top = block.top + 12.0 + row as f32 * 20.0;
-            c.text(line, area(block.left + 14.0, top, block.right - 14.0, top + 20.0), Font::Mono, t.dim, Align::Left);
+        let latest = s.log.iter().rev().find(|line| !line.trim().is_empty()).map(|line| line.trim().to_string()).unwrap_or_default();
+        let lower = latest.to_ascii_lowercase();
+        let ink = if lower.contains("error") || latest.contains("失败") {
+            t.bad
+        } else if lower.contains("warn") {
+            t.warn_text
+        } else {
+            t.text
+        };
+        let errors = s.log.iter().filter(|line| Self::log_error(line.as_str())).count();
+        let warnings = s.log.iter().filter(|line| Self::log_warning(line.as_str())).count();
+        c.text(t!("当前"), area(left, y, left + 34.0, y + 18.0), Font::Small, t.faint, Align::Left);
+        c.text(&latest, area(left + 38.0, y, right - 250.0, y + 18.0), Font::Mono, ink, Align::Left);
+        let mut chip_right = right;
+        if warnings > 0 {
+            let label = t!("{n} 条警告", n = warnings);
+            let chip_width = c.kit.width(&label, Font::Small) + 12.0;
+            let dot = area(chip_right - chip_width, y + 6.0, chip_right - chip_width + 5.0, y + 11.0);
+            c.round(dot, 2.5, t.warn_text);
+            c.text(&label, area(chip_right - chip_width + 9.0, y, chip_right, y + 18.0), Font::Small, t.dim, Align::Left);
+            chip_right -= chip_width + 14.0;
         }
-        y = block.bottom + 18.0;
-        let note = t!("对话、插件和设置保存在别处，不受影响。装好后会自动重新启动。");
-        c.text(note, area(left, y, right, y + 18.0), Font::Small, t.dim, Align::Left);
+        if errors > 0 {
+            let label = t!("{n} 条错误", n = errors);
+            let chip_width = c.kit.width(&label, Font::Small) + 12.0;
+            let dot = area(chip_right - chip_width, y + 6.0, chip_right - chip_width + 5.0, y + 11.0);
+            c.round(dot, 2.5, t.bad);
+            c.text(&label, area(chip_right - chip_width + 9.0, y, chip_right, y + 18.0), Font::Small, t.dim, Align::Left);
+        }
+        y += 30.0;
+
+        let footer = t!("进度条按时间估算 · 对话和设置不受影响，装好后会自动重启");
+        let log_bottom = (a.bottom - 48.0).max(y + 140.0);
+        c.round(area(left, y, right, y + 1.0), 0.0, t.line);
+        let header_y = y + 14.0;
+        c.text(t!("安装日志"), area(left, header_y, left + 220.0, header_y + 22.0), Font::Section, t.text, Align::Left);
+        if s.log_paused {
+            c.text(
+                t!("已暂停跟随，滚动到底部继续"),
+                area(left + 100.0, header_y + 2.0, right - 220.0, header_y + 20.0),
+                Font::Small,
+                t.warn_text,
+                Align::Left,
+            );
+        }
+        let copy_label = t!("复制日志");
+        let folder_label = t!("日志文件夹");
+        let copy_width = c.kit.width(copy_label, Font::Small) + 16.0;
+        let folder_width = c.kit.width(folder_label, Font::Small) + 16.0;
+        let buttons_y = y + 8.0;
+        let folder = area(right - folder_width, buttons_y, right, buttons_y + 26.0);
+        let copy = area(folder.left - 4.0 - copy_width, buttons_y, folder.left - 4.0, buttons_y + 26.0);
+        self.button(Action::CopyLog, copy, copy_label, None, Look::Ghost, Font::Small);
+        self.button(Action::OpenLogFolder, folder, folder_label, None, Look::Ghost, Font::Small);
+
+        let log = area(left, y + 46.0, right, log_bottom);
+        let text = s.log.iter().cloned().collect::<Vec<_>>().join("\n");
+        self.log_view = Some((log, text));
+        c.round(area(left, log_bottom + 4.0, right, log_bottom + 5.0), 0.0, t.line);
+        c.text(footer, area(left, log_bottom + 12.0, right, log_bottom + 28.0), Font::Small, t.faint, Align::Left);
+    }
+    // ---------- 出错 ----------
+
+    fn log_error(line: &str) -> bool {
+        let lower = line.to_ascii_lowercase();
+        lower.contains("error") || line.contains("失败") || line.contains("错误")
     }
 
-    // ---------- 出错 ----------
+    fn log_warning(line: &str) -> bool {
+        let lower = line.to_ascii_lowercase();
+        lower.contains("warn") || line.contains("警告")
+    }
 
     /// 第一次运行、缺 Node 或 DSH 时的安装页。
     fn setup_page(&mut self, a: Area) {
         let (c, s, t) = (self.canvas, self.scene, self.scene.theme);
         let setup = &s.setup;
-        let width = (a.right - a.left - 80.0).min(620.0);
+        let available = a.right - a.left;
+        let width = (available - 80.0).min(760.0).max(320.0_f32.min(available - 24.0));
         let left = (a.left + a.right - width) / 2.0;
-        let mut y = a.top + 52.0;
+        let right = left + width;
 
-        let badge = area(left, y, left + 56.0, y + 56.0);
-        c.round(badge, 16.0, t.warn_bg);
-        c.icon(icon::BACKEND, inset(badge, 15.0, 15.0), t.warn_text, 1.6);
-        y += 72.0;
-        c.text(t!("安装运行环境"), area(left, y, left + width, y + 30.0), Font::Heading, t.text, Align::Left);
-        y += 38.0;
-        let intro = t!("需要 Node.js 24.9 或更高版本和 DeepSeek Harness。可以在这里自动下载安装，不需要管理员权限。");
-        let height = c.kit.height(&intro, Font::Body, width);
-        c.paragraph(&intro, area(left, y, left + width, y + height + 2.0), Font::Body, t.dim);
-        y += height + 20.0;
+        let actions = if !setup.error.is_empty() {
+            54.0 + 12.0 + 44.0
+        } else if setup.running {
+            78.0
+        } else {
+            44.0
+        };
+        let total = 116.0 + 28.0 + 44.0 + 16.0 + 128.0 + actions + 26.0 + 20.0;
+        let top = (a.top + ((a.bottom - a.top - total) / 2.0).max(24.0)).min(a.bottom - total - 16.0).max(a.top + 20.0);
 
-        for (name, status) in [("Node.js", setup.node.as_str()), ("DeepSeek Harness", setup.dsh.as_str())] {
-            c.text(name, area(left, y, left + 180.0, y + 24.0), Font::Body, t.text, Align::Left);
-            c.text(status, area(left + 180.0, y, left + width, y + 24.0), Font::Body, t.dim, Align::Left);
-            y += 30.0;
+        let hero = area(left, top, right, top + 116.0);
+        c.round(hero, 18.0, t.hero);
+        let badge = area(hero.left + 26.0, hero.top + 30.0, hero.left + 74.0, hero.top + 78.0);
+        c.round(badge, 14.0, t.hero_text);
+        c.logo(inset(badge, 10.0, 10.0), 8.0);
+        c.text(t!("安装运行环境"), area(badge.right + 18.0, hero.top + 22.0, hero.right - 200.0, hero.top + 56.0), Font::Title, t.hero_text, Align::Left);
+        c.text(
+            "Node.js · DeepSeek Harness",
+            area(badge.right + 18.0, hero.top + 62.0, hero.right - 200.0, hero.top + 82.0),
+            Font::Small,
+            t.hero_dim,
+            Align::Left,
+        );
+        let perms = t!("不需要管理员权限");
+        let perms_width = c.kit.width(perms, Font::Small);
+        c.text(perms, area(hero.right - 26.0 - perms_width, hero.top + 32.0, hero.right - 26.0, hero.top + 50.0), Font::Small, t.hero_dim, Align::Right);
+
+        let mut y = hero.bottom + 28.0;
+        let intro = t!("鲸舱需要 Node.js 24.9+ 和 DeepSeek Harness。可以在这里自动装好，也可以之后手动配置。");
+        let intro_height = c.kit.height(&intro, Font::Body, right - left);
+        c.paragraph(&intro, area(left, y, right, y + intro_height + 2.0), Font::Body, t.dim);
+        y += intro_height + 20.0;
+        c.round(area(left, y, right, y + 1.0), 0.0, t.line);
+        y += 1.0;
+
+        let rows = [
+            ("Node.js", t!("运行时"), setup.node.as_str(), setup.node_state),
+            ("DeepSeek Harness", t!("本地 AI 后端"), setup.dsh.as_str(), setup.dsh_state),
+        ];
+        for (name, sub, status, state) in rows {
+            c.text(name, area(left, y + 10.0, right - 180.0, y + 30.0), Font::Strong, t.text, Align::Left);
+            c.text(sub, area(left, y + 30.0, right - 180.0, y + 48.0), Font::Small, t.faint, Align::Left);
+            let (dot, ink) = match state {
+                0 => (t.warn_text, t.dim),
+                1 | 3 => (t.good, t.dim),
+                2 => (t.brand, t.text),
+                _ => (t.faint, t.faint),
+            };
+            let status_width = c.kit.width(status, Font::Small) + 12.0;
+            let status_left = right - status_width;
+            c.round(area(status_left, y + 25.0, status_left + 5.0, y + 30.0), 2.5, dot);
+            c.text(status, area(status_left + 10.0, y + 16.0, right, y + 36.0), Font::Small, ink, Align::Left);
+            y += 64.0;
+            c.round(area(left, y, right, y + 1.0), 0.0, t.line);
         }
-        y += 14.0;
+        y += 20.0;
 
-        if setup.running || !setup.error.is_empty() || setup.percent > 0.0 {
-            let card = area(left, y, left + width, y + 112.0);
-            c.round(card, 10.0, t.card);
+        if setup.running {
             let step = match setup.step {
                 1 => t!("下载 Node.js"),
                 2 => t!("解压 Node.js"),
@@ -753,41 +859,36 @@ impl View<'_> {
                 4 => t!("安装完成"),
                 _ => t!("准备安装"),
             };
-            c.text(step, area(card.left + 14.0, card.top + 10.0, card.right - 70.0, card.top + 34.0), Font::Section, t.text, Align::Left);
+            c.spinner(left + 5.0, y + 10.0, 6.0, s.clock * 1.1, t.line, t.text, 1.4);
+            c.text(step, area(left + 18.0, y, right - 80.0, y + 20.0), Font::Section, t.text, Align::Left);
             let percent = format!("{:.0}%", setup.percent);
-            c.text(&percent, area(card.right - 70.0, card.top + 10.0, card.right - 14.0, card.top + 34.0), Font::Small, t.dim, Align::Right);
-            let bar = area(card.left + 14.0, card.top + 40.0, card.right - 14.0, card.top + 48.0);
-            c.round(bar, 4.0, t.line);
+            c.text(&percent, area(right - 70.0, y, right, y + 20.0), Font::Mono, t.dim, Align::Right);
+            let bar = area(left, y + 30.0, right, y + 32.0);
+            c.round(bar, 1.0, t.line);
             let fill = (bar.right - bar.left) * (setup.percent / 100.0).clamp(0.0, 1.0);
             if fill > 0.5 {
-                c.round(area(bar.left, bar.top, bar.left + fill, bar.bottom), 4.0, t.brand);
+                c.round(area(bar.left, bar.top, bar.left + fill, bar.bottom), 1.0, t.text);
             }
-            let (text, ink) = if setup.error.is_empty() { (setup.message.as_str(), t.dim) } else { (setup.error.as_str(), t.bad) };
-            c.paragraph(text, area(card.left + 14.0, card.top + 56.0, card.right - 14.0, card.top + 106.0), Font::Small, ink);
-            y += 124.0;
-        }
-
-        let label = if setup.running {
-            t!("正在安装…")
-        } else if !setup.error.is_empty() {
-            t!("重试")
+            c.paragraph(&setup.message, area(left, y + 40.0, right, y + 72.0), Font::Small, t.dim);
         } else {
-            t!("自动安装")
-        };
-        if setup.running {
-            c.spinner(left + 14.0, y + 19.0, 8.0, s.clock * 1.1, t.line, t.brand, 2.0);
-            c.text(label, area(left + 34.0, y, left + width, y + 38.0), Font::Strong, t.dim, Align::Left);
-        } else {
-            let spot = area(left, y, left + c.kit.width(label, Font::Strong) + 48.0, y + 38.0);
-            let look = if setup.error.is_empty() { Look::Primary } else { Look::Outline };
-            self.button(Action::InstallRuntime, spot, label, None, look, Font::Strong);
+            if !setup.error.is_empty() {
+                c.round(area(left, y, left + 2.0, y + 48.0), 1.0, t.bad);
+                c.paragraph(&setup.error, area(left + 12.0, y, right, y + 48.0), Font::Small, t.bad);
+                y += 54.0 + 12.0;
+            }
+            let label = if setup.error.is_empty() { t!("自动安装") } else { t!("重试") };
+            self.button(
+                Action::InstallRuntime,
+                area(left, y, left + 220.0, y + 44.0),
+                label,
+                None,
+                Look::Primary,
+                Font::Strong,
+            );
         }
-        y += 50.0;
-        let note = t!("会从 nodejs.org 下载 Node.js，再从 npm 安装 DeepSeek Harness，装在数据目录里。DSH 依赖较多，首次安装可能需要几分钟。");
-        let note_height = c.kit.height(&note, Font::Small, width);
-        c.paragraph(&note, area(left, y, left + width, y + note_height + 2.0), Font::Small, t.dim);
+        let meta = t!("约 40 MB · 装在数据目录里 · 首次可能需要几分钟");
+        c.text(meta, area(left, top + total - 24.0, right, top + total - 6.0), Font::Small, t.faint, Align::Left);
     }
-
     fn failure(&mut self, a: Area) {
         let state = self.scene.state;
         let back = t!("退回 {previous}", previous = state.previous);
@@ -843,7 +944,7 @@ impl View<'_> {
             c.round(block, 10.0, t.card);
             c.paragraph(output, inset(block, 14.0, 11.0), Font::Mono, t.dim);
             // 日志块换成原生只读编辑框，能选中、复制、滚动；下面这层文字是它打不开时的后备
-            self.failure_log = Some((inset(block, 14.0, 11.0), output.to_string()));
+            self.log_view = Some((inset(block, 14.0, 11.0), output.to_string()));
             y += output_height;
         }
         y += 24.0;

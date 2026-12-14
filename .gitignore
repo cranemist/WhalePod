@@ -3,3 +3,4 @@ dist/
 *.pdb
 tools/i18n-keys.json
 tools/translations-*.json
+.design-skills/

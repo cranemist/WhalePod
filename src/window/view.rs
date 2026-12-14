@@ -42,6 +42,11 @@ pub struct Theme {
     pub button_text: Color,
     /// 菜单和弹窗。
     pub pop: Color,
+    /// 安装/更新页的深色品牌头。
+    pub hero: Color,
+    pub hero_text: Color,
+    pub hero_dim: Color,
+    pub hero_track: Color,
 }
 
 const LIGHT: Theme = Theme {
@@ -69,6 +74,10 @@ const LIGHT: Theme = Theme {
     button: rgb(0x0f1115),
     button_text: rgb(0xffffff),
     pop: rgb(0xffffff),
+    hero: rgb(0x141518),
+    hero_text: rgb(0xf7fafc),
+    hero_dim: rgb(0xa4a7ac),
+    hero_track: rgb(0x2b2d31),
 };
 
 const DARK: Theme = Theme {
@@ -96,6 +105,10 @@ const DARK: Theme = Theme {
     button: rgb(0xf9fafb),
     button_text: rgb(0x0f1115),
     pop: rgb(0x262628),
+    hero: rgb(0x0e0f10),
+    hero_text: rgb(0xf2f6fb),
+    hero_dim: rgb(0x9a9da2),
+    hero_track: rgb(0x26282b),
 };
 
 impl Theme {
@@ -416,6 +429,8 @@ pub struct Scene<'a> {
     pub state: &'a Snapshot,
     /// 缺运行环境时的安装界面。
     pub setup: SetupLook,
+    /// 日志框暂停自动跟随（用户正在往回看）。
+    pub log_paused: bool,
     pub log: &'a VecDeque<String>,
     pub tabs: &'a [TabLook],
     /// 当前标签，0 是控制台。
@@ -461,6 +476,9 @@ pub struct SetupLook {
     pub node: String,
     /// DeepSeek Harness 的状态。
     pub dsh: String,
+    /// 0 需要安装，1 已找到，2 正在安装，3 已安装，4 等待。
+    pub node_state: u8,
+    pub dsh_state: u8,
     pub running: bool,
     pub step: usize,
     pub percent: f32,
@@ -489,7 +507,7 @@ pub struct View<'a> {
     pub log_area: Option<Area>,
     pub log_lines: usize,
     /// 失败页里的日志块；交给原生的只读编辑框显示，能选中和滚动。
-    pub failure_log: Option<(Area, String)>,
+    pub log_view: Option<(Area, String)>,
 }
 
 impl<'a> View<'a> {
@@ -503,7 +521,7 @@ impl<'a> View<'a> {
             height: 0.0,
             log_area: None,
             log_lines: 0,
-            failure_log: None,
+            log_view: None,
         }
     }
 

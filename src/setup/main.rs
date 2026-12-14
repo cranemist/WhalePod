@@ -308,7 +308,7 @@ fn run(lang: Lang, uninstall: bool) -> windows::core::Result<()> {
         });
         let dpi = GetDpiForSystem().max(96);
         let px = |value: i32| value * dpi as i32 / 96;
-        let (width, height) = if uninstall { (620, 330) } else { (620, 470) };
+        let (width, height) = if uninstall { (720, 400) } else { (720, 520) };
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         let mut frame = windows::Win32::Foundation::RECT { left: 0, top: 0, right: px(width), bottom: px(height) };
         let _ = AdjustWindowRectEx(&mut frame, style, false, WINDOW_EX_STYLE(0));
@@ -385,39 +385,39 @@ fn create_controls(window: HWND, dpi: u32, uninstall: bool, font: HFONT, heading
         }
         control
     };
-    let heading = make(w!("STATIC"), "", WS_CHILD | WS_VISIBLE, 0, 30, 24, 560, 34);
+    let heading = make(w!("STATIC"), "", WS_CHILD | WS_VISIBLE, 0, 40, 36, 640, 44);
     unsafe {
         SendMessageW(heading, WM_SETFONT, Some(WPARAM(heading_font.0 as usize)), Some(LPARAM(1)));
     }
-    let subtitle = make(w!("STATIC"), "", WS_CHILD | WS_VISIBLE, 0, 30, 60, 560, 22);
-    let lang_label = make(w!("STATIC"), "", WS_CHILD | WS_VISIBLE, 0, 30, 98, 100, 22);
-    let lang_combo = make(w!("COMBOBOX"), "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(CBS_DROPDOWNLIST as u32), ID_LANG, 140, 94, 200, 200);
+    let subtitle = make(w!("STATIC"), "", WS_CHILD | WS_VISIBLE, 0, 40, 82, 640, 24);
+    let lang_label = make(w!("STATIC"), "", WS_CHILD | WS_VISIBLE, 0, 40, 456, 70, 22);
+    let lang_combo = make(w!("COMBOBOX"), "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(CBS_DROPDOWNLIST as u32), ID_LANG, 112, 452, 180, 200);
     for lang in [Lang::Zh, Lang::En, Lang::Ja, Lang::Ko] {
         let name = HSTRING::from(lang.name());
         unsafe {
             SendMessageW(lang_combo, CB_ADDSTRING, None, Some(LPARAM(name.as_ptr() as isize)));
         }
     }
-    let folder = make(w!("STATIC"), "", WS_CHILD | WS_VISIBLE, 0, 30, 132, 200, 22);
+    let folder = make(w!("STATIC"), "", WS_CHILD | WS_VISIBLE, 0, 40, 132, 300, 22);
     let path = make(
         w!("EDIT"),
         "",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_BORDER | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
         ID_PATH,
-        30,
+        40,
         154,
-        470,
-        26,
+        540,
+        28,
     );
-    let browse = make(w!("BUTTON"), "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32), ID_BROWSE, 510, 152, 80, 30);
-    let desktop = make(w!("BUTTON"), "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32), ID_DESKTOP, 30, 200, 500, 24);
-    let menu = make(w!("BUTTON"), "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32), ID_MENU, 30, 228, 500, 24);
-    let launch = make(w!("BUTTON"), "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32), ID_LAUNCH, 30, 256, 500, 24);
-    let prereq = make(w!("STATIC"), "", WS_CHILD | WS_VISIBLE, 0, 30, 292, 560, 44);
-    let status = make(w!("STATIC"), "", WS_CHILD | WS_VISIBLE, 0, 30, 344, 560, 24);
-    let primary = make(w!("BUTTON"), "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_DEFPUSHBUTTON as u32), ID_PRIMARY, 380, 392, 120, 34);
-    let close = make(w!("BUTTON"), "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32), ID_CLOSE, 510, 392, 80, 34);
-    let remove_data = make(w!("BUTTON"), "", WS_CHILD | (if uninstall { WS_VISIBLE } else { WINDOW_STYLE(0) }) | WINDOW_STYLE(BS_AUTOCHECKBOX as u32), ID_REMOVE_DATA, 30, 232, 560, 24);
+    let browse = make(w!("BUTTON"), "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32), ID_BROWSE, 590, 152, 90, 32);
+    let desktop = make(w!("BUTTON"), "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32), ID_DESKTOP, 40, 200, 640, 24);
+    let menu = make(w!("BUTTON"), "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32), ID_MENU, 40, 230, 640, 24);
+    let launch = make(w!("BUTTON"), "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32), ID_LAUNCH, 40, 260, 640, 24);
+    let prereq = make(w!("STATIC"), "", WS_CHILD | WS_VISIBLE, 0, 40, 300, 640, 44);
+    let status = make(w!("STATIC"), "", WS_CHILD | WS_VISIBLE, 0, 40, 356, 640, 24);
+    let primary = make(w!("BUTTON"), "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32), ID_PRIMARY, 450, 448, 140, 38);
+    let close = make(w!("BUTTON"), "", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32), ID_CLOSE, 600, 448, 90, 38);
+    let remove_data = make(w!("BUTTON"), "", WS_CHILD | (if uninstall { WS_VISIBLE } else { WINDOW_STYLE(0) }) | WINDOW_STYLE(BS_AUTOCHECKBOX as u32), ID_REMOVE_DATA, 40, 180, 640, 24);
 
     unsafe {
         if uninstall {
@@ -429,11 +429,13 @@ fn create_controls(window: HWND, dpi: u32, uninstall: bool, font: HFONT, heading
             let _ = ShowWindow(browse, SW_HIDE);
             let _ = ShowWindow(prereq, SW_HIDE);
             // 卸载页少几行，把剩下的控件往上收
-            let _ = MoveWindow(subtitle, px(30), px(62), px(560), px(44), true);
-            let _ = MoveWindow(remove_data, px(30), px(140), px(560), px(24), true);
-            let _ = MoveWindow(status, px(30), px(210), px(560), px(24), true);
-            let _ = MoveWindow(primary, px(380), px(260), px(120), px(34), true);
-            let _ = MoveWindow(close, px(510), px(260), px(80), px(34), true);
+            let _ = MoveWindow(subtitle, px(40), px(82), px(640), px(24), true);
+            let _ = MoveWindow(lang_label, px(40), px(338), px(70), px(22), true);
+            let _ = MoveWindow(lang_combo, px(112), px(334), px(180), px(200), true);
+            let _ = MoveWindow(remove_data, px(40), px(180), px(640), px(24), true);
+            let _ = MoveWindow(status, px(40), px(250), px(640), px(24), true);
+            let _ = MoveWindow(primary, px(450), px(330), px(140), px(38), true);
+            let _ = MoveWindow(close, px(600), px(330), px(90), px(38), true);
         } else {
             let _ = ShowWindow(remove_data, SW_HIDE);
             let _ = CheckDlgButton(window, ID_DESKTOP as i32, BST_CHECKED);
@@ -505,7 +507,7 @@ fn message_font(dpi: u32) -> HFONT {
 
 fn heading_font(dpi: u32) -> HFONT {
     let mut log = message_logfont();
-    log.lfHeight = -(22 * dpi as i32 / 96);
+    log.lfHeight = -(30 * dpi as i32 / 96);
     log.lfWeight = FW_SEMIBOLD.0 as i32;
     unsafe { CreateFontIndirectW(&log) }
 }

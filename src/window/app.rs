@@ -204,6 +204,12 @@ pub struct App {
     started: RefCell<Startup>,
     targets: RefCell<Vec<Target>>,
     last_log: RefCell<String>,
+    /// 日志框对应哪个页面：0 不显示，1 失败页，2 更新页。
+    log_kind: Cell<u8>,
+    /// 用户把日志滚上去或选中了文字，暂时不要自动跟随。
+    log_paused: Cell<bool>,
+    /// 已经写进原生编辑框的那一份日志。
+    shown_log: RefCell<String>,
     ticks: Cell<u32>,
     /// 上次写进文件的窗口位置，没变化就不重复写。
     saved: RefCell<String>,
@@ -331,6 +337,9 @@ pub fn run(paths: Paths, settings: Config, recovered: bool) -> windows::core::Re
             started: RefCell::new(Startup::new()),
             targets: RefCell::default(),
             last_log: RefCell::default(),
+            log_kind: Cell::new(0),
+            log_paused: Cell::new(false),
+            shown_log: RefCell::default(),
             ticks: Cell::new(0),
             saved: RefCell::default(),
             served: RefCell::default(),
@@ -784,10 +793,36 @@ impl App {
             self.scroll.set(limit);
         }
         let missing = if state.phase == Phase::Failed { locate::missing(&self.config.borrow()) } else { None };
-        let (node, dsh) = match missing {
-            Some(locate::Missing::Node) => (t!("需要安装"), t!("需要先装 Node.js")),
-            Some(locate::Missing::Dsh) => (t!("已找到"), t!("需要安装")),
-            None => (t!("已找到"), t!("已找到")),
+        let (setup_running, setup_step) = {
+            let setup = self.setup.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            (setup.running, setup.step)
+        };
+        let (node_state, dsh_state) = if setup_running {
+            match setup_step {
+                1 | 2 => (2, 4),
+                3 => (3, 2),
+                4 => (3, 3),
+                _ => (2, 4),
+            }
+        } else {
+            match missing {
+                Some(locate::Missing::Node) => (0, 4),
+                Some(locate::Missing::Dsh) => (1, 0),
+                None => (1, 1),
+            }
+        };
+        let node = match node_state {
+            0 => t!("需要安装"),
+            1 => t!("已找到"),
+            2 => t!("正在安装"),
+            3 => t!("已安装"),
+            _ => t!("等待安装"),
+        };
+        let dsh = match dsh_state {
+            0 => t!("需要安装"),
+            2 => t!("正在安装"),
+            3 => t!("已安装"),
+            _ => t!("等待安装"),
         };
         let setup = {
             let setup = self.setup.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -795,6 +830,8 @@ impl App {
                 missing: missing.is_some(),
                 node: node.to_string(),
                 dsh: dsh.to_string(),
+                node_state,
+                dsh_state,
                 running: setup.running,
                 step: setup.step,
                 percent: setup.percent,
@@ -806,6 +843,7 @@ impl App {
             theme: self.theme.get(),
             state: &state,
             setup,
+            log_paused: self.log_paused.get(),
             log: &board.log,
             tabs: &looks,
             active: self.active.get(),
@@ -830,7 +868,7 @@ impl App {
             pressed: self.pressed.get(),
             menu: self.menu.get(),
         };
-        let (mut buttons, mut moving, mut height, mut log_area, mut log_lines, mut failure_log) =
+        let (mut buttons, mut moving, mut height, mut log_area, mut log_lines, mut log_view) =
             (Vec::new(), Vec::new(), 0.0, None, 0, None);
         let result = kit.draw(dc, part, self.dpi.get(), |canvas| {
             let mut view = View::new(canvas, &scene);
@@ -840,8 +878,8 @@ impl App {
                 view.cover(page);
             }
             view.strip(page.right);
-            (buttons, moving, height, log_area, log_lines, failure_log) =
-                (view.buttons, view.moving, view.height, view.log_area, view.log_lines, view.failure_log.take());
+            (buttons, moving, height, log_area, log_lines, log_view) =
+                (view.buttons, view.moving, view.height, view.log_area, view.log_lines, view.log_view.take());
         });
         self.buttons.replace(buttons);
         self.moving.replace(moving);
@@ -850,7 +888,7 @@ impl App {
             self.log_area.set(log_area);
             self.log_lines.set(log_lines);
         }
-        self.update_log_box(failure_log);
+        self.update_log_box(log_view);
         self.pace_animation();
         if let Err(e) = result {
             harness::log!("绘制失败，重建绘图组件：{e}");
@@ -1264,25 +1302,46 @@ impl App {
         self.redraw();
     }
 
-    /// 失败页里的日志块交给原生编辑框；这一层负责摆放和主题颜色。
+    /// 失败页和更新页的日志块交给原生编辑框；这一层负责摆放、主题和自动跟随。
     fn update_log_box(&self, log: Option<(Area, String)>) {
+        let kind = match self.state.borrow().phase {
+            Phase::Failed => 1,
+            Phase::Updating => 2,
+            _ => 0,
+        };
         let mut slot = self.log_box.borrow_mut();
-        match log {
-            Some((area, text)) => {
-                let rect = self.pixels(area);
-                if slot.is_none() {
-                    *slot = crate::logbox::LogBox::new(self.window, self.instance);
-                }
-                if let Some(box_) = slot.as_mut() {
-                    box_.show(rect, &text, self.theme.get(), self.dpi.get());
-                }
+        let Some((area, text)) = log else {
+            if let Some(box_) = slot.as_mut() {
+                box_.hide();
             }
-            None => {
-                if let Some(box_) = slot.as_mut() {
-                    box_.hide();
-                }
-            }
+            self.log_kind.set(0);
+            self.log_paused.set(false);
+            self.shown_log.borrow_mut().clear();
+            return;
+        };
+        let switched = self.log_kind.get() != kind;
+        if switched {
+            self.shown_log.borrow_mut().clear();
         }
+        let rect = self.pixels(area);
+        if slot.is_none() {
+            *slot = crate::logbox::LogBox::new(self.window, self.instance);
+        }
+        let Some(box_) = slot.as_mut() else { return };
+        let theme = self.theme.get();
+        let background = if kind == 2 { theme.page } else { theme.card };
+        box_.place(rect, theme, self.dpi.get(), background);
+        let changed = *self.shown_log.borrow() != text;
+        let follow = switched || (!box_.has_selection() && box_.at_bottom());
+        if (changed || switched) && follow {
+            box_.set_text(&text, true);
+            self.shown_log.replace(text);
+            self.log_paused.set(false);
+        } else {
+            // 用户正在看旧日志或选文字：先不覆盖，滚回底部或取消选区后自动追上
+            self.log_paused.set(!box_.at_bottom() || box_.has_selection());
+        }
+        self.log_kind.set(kind);
     }
 
     fn log_box_colors(
